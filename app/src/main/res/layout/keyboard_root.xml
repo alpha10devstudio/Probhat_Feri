@@ -6,7 +6,7 @@
     android:orientation="vertical"
     android:background="#2A2D31">
 
-    <com.probhatferi.ime.keyboard.ProbhatKeyboardView
+    <com.alpha10.probhatferi.keyboard.ProbhatKeyboardView
         android:id="@+id/probhatKeyboardView"
         android:layout_width="match_parent"
         android:layout_height="wrap_content" />

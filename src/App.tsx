@@ -74,22 +74,22 @@ const PROJECT_FILES = [
   'app/build.gradle.kts',
   'app/src/main/AndroidManifest.xml',
   'app/src/main/res/xml/method.xml',
-  'app/src/main/java/com/probhatferi/ime/data/KeyModel.kt',
-  'app/src/main/java/com/probhatferi/ime/data/KeyboardSettings.kt',
-  'app/src/main/java/com/probhatferi/ime/settings/SettingsRepository.kt',
-  'app/src/main/java/com/probhatferi/ime/clipboard/ClipboardRepository.kt',
-  'app/src/main/java/com/probhatferi/ime/layout/ProbhatBanglaLayout.kt',
-  'app/src/main/java/com/probhatferi/ime/layout/EnglishLayout.kt',
-  'app/src/main/java/com/probhatferi/ime/layout/SymbolLayout.kt',
-  'app/src/main/java/com/probhatferi/ime/layout/EmojiCatalog.kt',
-  'app/src/main/java/com/probhatferi/ime/typing/UnicodeComposer.kt',
-  'app/src/main/java/com/probhatferi/ime/typing/WordSuggestionEngine.kt',
-  'app/src/main/java/com/probhatferi/ime/typing/InputConnectionHelper.kt',
-  'app/src/main/java/com/probhatferi/ime/keyboard/ProbhatKeyboardView.kt',
-  'app/src/main/java/com/probhatferi/ime/ime/ProbhatFeriImeService.kt',
-  'app/src/main/java/com/probhatferi/ime/ui/MainActivity.kt',
-  'app/src/test/java/com/probhatferi/ime/SymbolLayoutTest.kt',
-  'app/src/test/java/com/probhatferi/ime/ProbhatBanglaLayoutTest.kt',
+  'app/src/main/java/com/alpha10/probhatferi/data/KeyModel.kt',
+  'app/src/main/java/com/alpha10/probhatferi/data/KeyboardSettings.kt',
+  'app/src/main/java/com/alpha10/probhatferi/settings/SettingsRepository.kt',
+  'app/src/main/java/com/alpha10/probhatferi/clipboard/ClipboardRepository.kt',
+  'app/src/main/java/com/alpha10/probhatferi/layout/ProbhatBanglaLayout.kt',
+  'app/src/main/java/com/alpha10/probhatferi/layout/EnglishLayout.kt',
+  'app/src/main/java/com/alpha10/probhatferi/layout/SymbolLayout.kt',
+  'app/src/main/java/com/alpha10/probhatferi/layout/EmojiCatalog.kt',
+  'app/src/main/java/com/alpha10/probhatferi/typing/UnicodeComposer.kt',
+  'app/src/main/java/com/alpha10/probhatferi/typing/WordSuggestionEngine.kt',
+  'app/src/main/java/com/alpha10/probhatferi/typing/InputConnectionHelper.kt',
+  'app/src/main/java/com/alpha10/probhatferi/keyboard/ProbhatKeyboardView.kt',
+  'app/src/main/java/com/alpha10/probhatferi/ime/ProbhatFeriImeService.kt',
+  'app/src/main/java/com/alpha10/probhatferi/ui/MainActivity.kt',
+  'app/src/test/java/com/alpha10/probhatferi/SymbolLayoutTest.kt',
+  'app/src/test/java/com/alpha10/probhatferi/ProbhatBanglaLayoutTest.kt',
 ];
 
 export default function App() {
@@ -105,14 +105,14 @@ export default function App() {
               <Keyboard className="w-5 h-5" />
             </div>
             <div>
-              <h1 className="text-lg font-semibold tracking-tight">প্রভাত ফেরী — PROBHAT FERI</h1>
+              <h1 className="text-lg font-semibold tracking-tight">PROBHAT FERI</h1>
               <p className="text-xs text-[#9aa3ad]">
-                Independent Bengali &amp; English Android Keyboard (IME)
+                Independent Bengali &amp; English Android Keyboard (IME) · com.alpha10.probhatferi
               </p>
             </div>
           </div>
           <span className="text-xs px-2.5 py-1 rounded-md bg-[#22c3e6]/15 text-[#22c3e6] border border-[#22c3e6]/30">
-            3-Section Fixed-Height IME · GitHub Actions Signed APK
+            com.alpha10.probhatferi · GitHub Actions Signed APK
           </span>
         </div>
       </header>

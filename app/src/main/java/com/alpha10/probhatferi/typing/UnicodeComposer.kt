@@ -1,7 +1,7 @@
-package com.probhatferi.ime.typing
+package com.alpha10.probhatferi.typing
 
-import com.probhatferi.ime.data.KeyboardLanguage
-import com.probhatferi.ime.layout.ProbhatBanglaLayout
+import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 
 /**
  * PROBHAT FERI Unicode composition engine for Bengali typing.

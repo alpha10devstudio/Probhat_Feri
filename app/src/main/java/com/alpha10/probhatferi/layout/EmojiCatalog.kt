@@ -1,4 +1,4 @@
-package com.probhatferi.ime.layout
+package com.alpha10.probhatferi.layout
 
 object EmojiCatalog {
 

@@ -1,9 +1,9 @@
-package com.probhatferi.ime
+package com.alpha10.probhatferi
 
-import com.probhatferi.ime.data.KeyboardLanguage
-import com.probhatferi.ime.layout.ProbhatBanglaLayout
-import com.probhatferi.ime.typing.UnicodeComposer
-import com.probhatferi.ime.typing.WordSuggestionEngine
+import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
+import com.alpha10.probhatferi.typing.UnicodeComposer
+import com.alpha10.probhatferi.typing.WordSuggestionEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue

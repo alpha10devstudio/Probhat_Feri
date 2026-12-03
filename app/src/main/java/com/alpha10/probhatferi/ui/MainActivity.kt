@@ -1,4 +1,4 @@
-package com.probhatferi.ime.ui
+package com.alpha10.probhatferi.ui
 
 import android.Manifest
 import android.content.ComponentName
@@ -15,14 +15,14 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.probhatferi.ime.R
-import com.probhatferi.ime.data.BracketPairMode
-import com.probhatferi.ime.data.KeyboardLanguage
-import com.probhatferi.ime.data.KeyboardSettings
-import com.probhatferi.ime.data.KeyboardThemeMode
-import com.probhatferi.ime.databinding.ActivityMainBinding
-import com.probhatferi.ime.ime.ProbhatFeriImeService
-import com.probhatferi.ime.settings.SettingsRepository
+import com.alpha10.probhatferi.R
+import com.alpha10.probhatferi.data.BracketPairMode
+import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.data.KeyboardSettings
+import com.alpha10.probhatferi.data.KeyboardThemeMode
+import com.alpha10.probhatferi.databinding.ActivityMainBinding
+import com.alpha10.probhatferi.ime.ProbhatFeriImeService
+import com.alpha10.probhatferi.settings.SettingsRepository
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import java.util.Locale

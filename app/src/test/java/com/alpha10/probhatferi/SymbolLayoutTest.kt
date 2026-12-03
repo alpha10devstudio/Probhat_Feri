@@ -1,7 +1,7 @@
-package com.probhatferi.ime
+package com.alpha10.probhatferi
 
-import com.probhatferi.ime.data.SymbolCategory
-import com.probhatferi.ime.layout.SymbolLayout
+import com.alpha10.probhatferi.data.SymbolCategory
+import com.alpha10.probhatferi.layout.SymbolLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test

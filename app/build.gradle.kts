@@ -4,11 +4,11 @@ plugins {
 }
 
 android {
-    namespace = "com.probhatferi.ime"
+    namespace = "com.alpha10.probhatferi"
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.probhatferi.ime"
+        applicationId = "com.alpha10.probhatferi"
         minSdk = 24
         targetSdk = 34
         versionCode = 1
@@ -46,7 +46,6 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
             isMinifyEnabled = false
             if (hasSigningConfig) {

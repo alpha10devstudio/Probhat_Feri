@@ -1,6 +1,6 @@
-package com.probhatferi.ime.typing
+package com.alpha10.probhatferi.typing
 
-import com.probhatferi.ime.data.KeyboardLanguage
+import com.alpha10.probhatferi.data.KeyboardLanguage
 
 /**
  * Lightweight, 100% offline prefix suggestion provider for the Context Row (up to 3 suggestions).

@@ -1,6 +1,6 @@
-package com.probhatferi.ime.layout
+package com.alpha10.probhatferi.layout
 
-import com.probhatferi.ime.data.BanglaKeyMapping
+import com.alpha10.probhatferi.data.BanglaKeyMapping
 
 /**
  * PROBHAT FERI independent Bengali keyboard layout and key mapping definitions.

@@ -1,4 +1,4 @@
-package com.probhatferi.ime.settings
+package com.alpha10.probhatferi.settings
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -9,12 +9,12 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.probhatferi.ime.data.BracketPairMode
-import com.probhatferi.ime.data.ExtraSymbolItem
-import com.probhatferi.ime.data.KeyboardLanguage
-import com.probhatferi.ime.data.KeyboardSettings
-import com.probhatferi.ime.data.KeyboardThemeMode
-import com.probhatferi.ime.data.SymbolCategory
+import com.alpha10.probhatferi.data.BracketPairMode
+import com.alpha10.probhatferi.data.ExtraSymbolItem
+import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.data.KeyboardSettings
+import com.alpha10.probhatferi.data.KeyboardThemeMode
+import com.alpha10.probhatferi.data.SymbolCategory
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map

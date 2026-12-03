@@ -1,4 +1,4 @@
-package com.probhatferi.ime.keyboard
+package com.alpha10.probhatferi.keyboard
 
 import android.content.Context
 import android.graphics.Color
@@ -21,22 +21,22 @@ import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
-import com.probhatferi.ime.R
-import com.probhatferi.ime.data.BracketPairMode
-import com.probhatferi.ime.data.ClipboardEntry
-import com.probhatferi.ime.data.DisplayPanelMode
-import com.probhatferi.ime.data.EditingAction
-import com.probhatferi.ime.data.ExtraSymbolItem
-import com.probhatferi.ime.data.KeyboardLanguage
-import com.probhatferi.ime.data.KeyboardSettings
-import com.probhatferi.ime.data.KeyboardThemeMode
-import com.probhatferi.ime.data.LongPressOption
-import com.probhatferi.ime.data.ShiftState
-import com.probhatferi.ime.data.SymbolCategory
-import com.probhatferi.ime.layout.EmojiCatalog
-import com.probhatferi.ime.layout.EnglishLayout
-import com.probhatferi.ime.layout.ProbhatBanglaLayout
-import com.probhatferi.ime.layout.SymbolLayout
+import com.alpha10.probhatferi.R
+import com.alpha10.probhatferi.data.BracketPairMode
+import com.alpha10.probhatferi.data.ClipboardEntry
+import com.alpha10.probhatferi.data.DisplayPanelMode
+import com.alpha10.probhatferi.data.EditingAction
+import com.alpha10.probhatferi.data.ExtraSymbolItem
+import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.data.KeyboardSettings
+import com.alpha10.probhatferi.data.KeyboardThemeMode
+import com.alpha10.probhatferi.data.LongPressOption
+import com.alpha10.probhatferi.data.ShiftState
+import com.alpha10.probhatferi.data.SymbolCategory
+import com.alpha10.probhatferi.layout.EmojiCatalog
+import com.alpha10.probhatferi.layout.EnglishLayout
+import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
+import com.alpha10.probhatferi.layout.SymbolLayout
 import kotlin.math.abs
 
 /**
@@ -339,7 +339,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
         if (visibleSuggestions.isEmpty()) {
             val placeholder = TextView(context).apply {
-                text = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "PROBHAT FERI"
+                text = "PROBHAT FERI"
                 setTextColor(colors.muted)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 gravity = Gravity.CENTER
@@ -1034,7 +1034,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
         bottomBar.addView(
             buildSpaceKey(
-                label = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "English",
+                label = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English",
                 colors = colors,
                 onTap = { listener?.onCommitText(" ") },
                 onHorizontalSwipe = {
@@ -1106,7 +1106,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
         bottomBar.addView(
             buildSpaceKey(
-                label = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "English",
+                label = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English",
                 colors = colors,
                 onTap = { listener?.onCommitText(" ") },
                 onHorizontalSwipe = {
@@ -1246,7 +1246,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
         )
 
-        val spaceLabel = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "English"
+        val spaceLabel = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English"
         bottomRow.addView(
             buildSpaceKey(
                 label = spaceLabel,

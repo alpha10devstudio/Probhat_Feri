@@ -1,4 +1,4 @@
-package com.probhatferi.ime.data
+package com.alpha10.probhatferi.data
 
 data class KeyboardSettings(
     // Typing & Gestures

@@ -1,14 +1,14 @@
-package com.probhatferi.ime.typing
+package com.alpha10.probhatferi.typing
 
 import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
-import com.probhatferi.ime.data.BracketPairMode
-import com.probhatferi.ime.data.EditingAction
-import com.probhatferi.ime.data.KeyboardLanguage
-import com.probhatferi.ime.data.KeyboardSettings
+import com.alpha10.probhatferi.data.BracketPairMode
+import com.alpha10.probhatferi.data.EditingAction
+import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.data.KeyboardSettings
 
 /**
  * Safe wrapper around Android InputConnection and EditorInfo.

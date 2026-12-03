@@ -1,4 +1,4 @@
-package com.probhatferi.ime.clipboard
+package com.alpha10.probhatferi.clipboard
 
 import android.content.Context
 import androidx.datastore.core.DataStore
@@ -7,7 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.probhatferi.ime.data.ClipboardEntry
+import com.alpha10.probhatferi.data.ClipboardEntry
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map

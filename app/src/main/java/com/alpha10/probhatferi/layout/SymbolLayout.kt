@@ -1,9 +1,9 @@
-package com.probhatferi.ime.layout
+package com.alpha10.probhatferi.layout
 
-import com.probhatferi.ime.data.ExtraSymbolGroup
-import com.probhatferi.ime.data.ExtraSymbolItem
-import com.probhatferi.ime.data.LongPressOption
-import com.probhatferi.ime.data.SymbolCategory
+import com.alpha10.probhatferi.data.ExtraSymbolGroup
+import com.alpha10.probhatferi.data.ExtraSymbolItem
+import com.alpha10.probhatferi.data.LongPressOption
+import com.alpha10.probhatferi.data.SymbolCategory
 
 /**
  * Approved PROBHAT FERI Symbol Layout (10 / 9 / 7), Developer Combo Popups,
