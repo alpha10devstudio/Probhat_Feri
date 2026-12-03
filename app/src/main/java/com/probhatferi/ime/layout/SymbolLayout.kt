@@ -31,7 +31,7 @@ object SymbolLayout {
             LongPressOption.Text("£"),
             LongPressOption.Text("¥"),
             LongPressOption.Text("¢"),
-            LongPressOption.Pair("${", "}", isDevCombo = true)
+            LongPressOption.Pair("\${", "}", isDevCombo = true)
         ),
         "%" to listOf(LongPressOption.Text("‰"), LongPressOption.Text("%=", isDevCombo = true)),
         "&" to listOf(
