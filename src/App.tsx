@@ -33,7 +33,7 @@ const PROBHAT_BANGLA_MAPPINGS: MappingRow[] = [
   { code: 'KeyK', id: 'k', base: 'ত', shift: 'থ', verified: true },
   { code: 'KeyL', id: 'l', base: 'দ', shift: 'ধ', verified: true },
   { code: 'KeyZ', id: 'z', base: 'ঁ', shift: 'ঃ', verified: true },
-  { code: 'KeyX', id: 'x', base: 'ও', shift: 'ৗ', verified: false, note: 'Under review' },
+  { code: 'KeyX', id: 'x', base: 'ো', shift: 'ৌ', verified: true, note: 'All 10 kars mapped directly' },
   { code: 'KeyC', id: 'c', base: 'ে', shift: 'ৈ', verified: true },
   { code: 'KeyV', id: 'v', base: 'র', shift: 'ল', verified: true },
   { code: 'KeyB', id: 'b', base: 'ন', shift: 'ণ', verified: true },
@@ -85,6 +85,7 @@ const PROJECT_FILES = [
   'app/src/main/java/com/alpha10/probhatferi/typing/UnicodeComposer.kt',
   'app/src/main/java/com/alpha10/probhatferi/typing/WordSuggestionEngine.kt',
   'app/src/main/java/com/alpha10/probhatferi/typing/InputConnectionHelper.kt',
+  'app/src/main/java/com/alpha10/probhatferi/keyboard/FontManager.kt',
   'app/src/main/java/com/alpha10/probhatferi/keyboard/ProbhatKeyboardView.kt',
   'app/src/main/java/com/alpha10/probhatferi/ime/ProbhatFeriImeService.kt',
   'app/src/main/java/com/alpha10/probhatferi/ui/MainActivity.kt',
@@ -160,19 +161,19 @@ export default function App() {
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Main Toolbar (5 options):</strong> Settings, Theme Toggle (Sun/Moon), Microphone (SpeechRecognizer), Clipboard, and Emoji.
+                    <strong>Main Toolbar (6 options):</strong> Settings, Theme Toggle, Continuous Voice Mic, Clipboard, Emoji, and Reset-to-Keyboard on the far right.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Direct Shift Long Press:</strong> Hold any character key (0.15s–1.00s, default 0.38s) to insert its Shift alternative directly without a popup.
+                    <strong>Typography &amp; Adaptive Icon:</strong> Per-script font routing (Inter, Noto Sans Bengali, Noto Sans Symbols 2) + key preview bubble, volume cursor navigation, and English selection case cycling.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Developer Combo Popups:</strong> Dedicated programming combo popups on approved symbol keys, independent from Direct Shift Long Press.
+                    <strong>Spacebar Arrows &amp; 10-Kar Vowel System:</strong> ← SPACE → language switch arrows and ্ + kar independent vowel composition across all 10 vowels.
                   </span>
                 </li>
               </ul>

@@ -6,7 +6,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -23,6 +26,7 @@ import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
 import com.alpha10.probhatferi.data.SymbolCategory
+import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.KeyboardRootBinding
 import com.alpha10.probhatferi.keyboard.ProbhatKeyboardView
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
@@ -40,6 +44,7 @@ import kotlinx.coroutines.launch
 class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val voiceHandler = Handler(Looper.getMainLooper())
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var clipboardRepository: ClipboardRepository
     private val inputHelper = InputConnectionHelper()
@@ -55,7 +60,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     private var speechRecognizer: SpeechRecognizer? = null
-    private var isListeningVoice = false
+    private var isUsingOnDeviceRecognizer = false
+    private var allowOnDevicePreference = true
+    private var isVoiceSessionActive = false
+    private var isRecognizerBusy = false
+    private var hasPartialComposing = false
+    private var hasCommittedUtterance = false
+    private var consecutiveServiceErrors = 0
+    private var pendingVoiceRestartRunnable: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -67,8 +79,12 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
+                val voiceDisabledNow = currentSettings.voiceTypingEnabled && !settings.voiceTypingEnabled
                 currentSettings = settings
                 binding?.probhatKeyboardView?.updateSettings(settings, isSystemDarkMode())
+                if (voiceDisabledNow && isVoiceSessionActive) {
+                    stopVoiceSession(clearStatus = true)
+                }
                 refreshSuggestions()
             }
         }
@@ -114,13 +130,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onFinishInput() {
         super.onFinishInput()
-        stopVoiceRecognition(clearStatus = true)
+        stopVoiceSession(clearStatus = true)
         binding?.probhatKeyboardView?.dismissPopups()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
-        stopVoiceRecognition(clearStatus = true)
+        stopVoiceSession(clearStatus = true)
         binding?.probhatKeyboardView?.dismissPopups()
     }
 
@@ -145,6 +161,17 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (event == null) return super.onKeyDown(keyCode, event)
+
+        if (currentSettings.volumeCursorControlEnabled &&
+            isInputViewShown &&
+            currentInputConnection != null &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1
+            inputHelper.moveCursorByCharacter(currentInputConnection, delta)
+            refreshSuggestions()
+            return true
+        }
 
         if (keyCode == KeyEvent.KEYCODE_CAPS_LOCK) {
             binding?.probhatKeyboardView?.setCapsLockActive(event.isCapsLockOn)
@@ -183,8 +210,20 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         return super.onKeyDown(keyCode, event)
     }
 
+    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
+        if (currentSettings.volumeCursorControlEnabled &&
+            isInputViewShown &&
+            currentInputConnection != null &&
+            (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            return true
+        }
+        return super.onKeyUp(keyCode, event)
+    }
+
     override fun onDestroy() {
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        stopVoiceSession(clearStatus = false)
         destroySpeechRecognizer()
         binding?.probhatKeyboardView?.dismissPopups()
         serviceScope.cancel()
@@ -241,6 +280,15 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         refreshSuggestions()
     }
 
+    override fun onShiftSelectionCaseRequested(): Boolean {
+        if (!currentSettings.englishSelectionCaseConversionEnabled) return false
+        val handled = inputHelper.cycleEnglishSelectionCase(currentInputConnection, editorProfile)
+        if (handled) {
+            refreshSuggestions()
+        }
+        return handled
+    }
+
     override fun onLanguageChanged(language: KeyboardLanguage) {
         refreshSuggestions()
     }
@@ -259,15 +307,22 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onToggleVoiceTyping() {
-        if (isListeningVoice) {
-            stopVoiceRecognition(clearStatus = true)
+        if (!currentSettings.voiceTypingEnabled) {
+            binding?.probhatKeyboardView?.setVoiceState(
+                listening = false,
+                statusMessage = getString(R.string.msg_voice_disabled)
+            )
             return
         }
-        startVoiceRecognition()
+        if (isVoiceSessionActive) {
+            stopVoiceSession(clearStatus = true)
+            return
+        }
+        startVoiceSession()
     }
 
     override fun onCancelVoiceTyping() {
-        stopVoiceRecognition(clearStatus = true)
+        stopVoiceSession(clearStatus = true)
     }
 
     override fun onSuggestionSelected(word: String) {
@@ -368,7 +423,24 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
     }
 
-    private fun startVoiceRecognition() {
+    // ========== CONTINUOUS VOICE TYPING ENGINE ==========
+
+    private fun resolveVoiceLocaleTag(): String {
+        return when (currentSettings.voiceLanguageMode) {
+            VoiceLanguageMode.BENGALI -> currentSettings.bengaliVoiceLocale
+            VoiceLanguageMode.ENGLISH -> currentSettings.englishVoiceLocale
+            VoiceLanguageMode.FOLLOW_KEYBOARD -> {
+                val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+                if (lang == KeyboardLanguage.BENGALI) {
+                    currentSettings.bengaliVoiceLocale
+                } else {
+                    currentSettings.englishVoiceLocale
+                }
+            }
+        }
+    }
+
+    private fun startVoiceSession() {
         val hasPerm = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
@@ -395,58 +467,217 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             return
         }
 
-        val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
-            it.setRecognitionListener(object : RecognitionListener {
-                override fun onReadyForSpeech(params: Bundle?) {}
-                override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
-                override fun onBufferReceived(buffer: ByteArray?) {}
-                override fun onEndOfSpeech() {}
-
-                override fun onError(error: Int) {
-                    isListeningVoice = false
-                    val msg = when (error) {
-                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
-                            getString(R.string.msg_mic_permission_needed)
-                        SpeechRecognizer.ERROR_NO_MATCH,
-                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "কোনো কথা শনাক্ত হয়নি"
-                        else -> "ভয়েস সার্ভিসে ত্রুটি ($error)"
-                    }
-                    binding?.probhatKeyboardView?.setVoiceState(listening = false, statusMessage = msg)
-                }
-
-                override fun onResults(results: Bundle?) {
-                    isListeningVoice = false
-                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                    val spoken = matches?.firstOrNull()?.trim()
-                    if (!spoken.isNullOrEmpty()) {
-                        inputHelper.commitText(currentInputConnection, "$spoken ")
-                        refreshSuggestions()
-                    }
-                    binding?.probhatKeyboardView?.setVoiceState(listening = false, statusMessage = null)
-                }
-
-                override fun onPartialResults(partialResults: Bundle?) {}
-                override fun onEvent(eventType: Int, params: Bundle?) {}
-            })
-            speechRecognizer = it
+        if (currentInputConnection == null) {
+            binding?.probhatKeyboardView?.setVoiceState(
+                listening = false,
+                statusMessage = getString(R.string.msg_mic_unavailable)
+            )
+            return
         }
 
-        val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
-        val localeTag = if (lang == KeyboardLanguage.BENGALI) "bn-BD" else "en-US"
+        cancelPendingVoiceRestart()
+        allowOnDevicePreference = true
+        consecutiveServiceErrors = 0
+        isVoiceSessionActive = true
+        updateListeningUi(partialText = null)
+        beginRecognitionUtterance()
+    }
+
+    private fun ensureSpeechRecognizer(): SpeechRecognizer {
+        speechRecognizer?.let { return it }
+
+        val shouldTryOnDevice = allowOnDevicePreference &&
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+
+        val recognizer = if (shouldTryOnDevice && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            isUsingOnDeviceRecognizer = true
+            SpeechRecognizer.createOnDeviceSpeechRecognizer(this)
+        } else {
+            isUsingOnDeviceRecognizer = false
+            SpeechRecognizer.createSpeechRecognizer(this)
+        }
+
+        recognizer.setRecognitionListener(createRecognitionListener())
+        speechRecognizer = recognizer
+        return recognizer
+    }
+
+    private fun createRecognitionListener(): RecognitionListener {
+        return object : RecognitionListener {
+            override fun onReadyForSpeech(params: Bundle?) {
+                consecutiveServiceErrors = 0
+                if (isVoiceSessionActive) {
+                    updateListeningUi(partialText = null)
+                }
+            }
+
+            override fun onBeginningOfSpeech() {}
+            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onBufferReceived(buffer: ByteArray?) {}
+
+            override fun onEndOfSpeech() {
+                // Continuous Listening: never close voice session on end-of-speech.
+            }
+
+            override fun onPartialResults(partialResults: Bundle?) {
+                if (!isVoiceSessionActive || hasCommittedUtterance || !currentSettings.voicePartialResultsEnabled) {
+                    return
+                }
+                val partial = partialResults
+                    ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    ?.firstOrNull()
+                    ?.trim()
+                if (!partial.isNullOrEmpty()) {
+                    currentInputConnection?.setComposingText(partial, 1)
+                    hasPartialComposing = true
+                    if (currentSettings.voiceInputFeedbackEnabled) {
+                        updateListeningUi(partialText = partial)
+                    }
+                }
+            }
+
+            override fun onResults(results: Bundle?) {
+                isRecognizerBusy = false
+                consecutiveServiceErrors = 0
+                if (!hasCommittedUtterance) {
+                    val spoken = results
+                        ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.firstOrNull()
+                        ?.trim()
+                    if (!spoken.isNullOrEmpty()) {
+                        hasCommittedUtterance = true
+                        currentInputConnection?.commitText("$spoken ", 1)
+                        hasPartialComposing = false
+                        refreshSuggestions()
+                    } else if (hasPartialComposing) {
+                        currentInputConnection?.finishComposingText()
+                        hasPartialComposing = false
+                    }
+                }
+
+                if (isVoiceSessionActive && currentInputConnection != null && isInputViewShown) {
+                    updateListeningUi(partialText = null)
+                    scheduleVoiceRestart(delayMs = 150L)
+                } else {
+                    stopVoiceSession(clearStatus = true)
+                }
+            }
+
+            override fun onError(error: Int) {
+                isRecognizerBusy = false
+                if (hasPartialComposing) {
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                        error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                    ) {
+                        currentInputConnection?.setComposingText("", 1)
+                    } else {
+                        currentInputConnection?.finishComposingText()
+                    }
+                    hasPartialComposing = false
+                }
+
+                if (!isVoiceSessionActive) return
+
+                if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                    stopVoiceSession(clearStatus = false)
+                    binding?.probhatKeyboardView?.setVoiceState(
+                        listening = false,
+                        statusMessage = getString(R.string.msg_mic_permission_needed)
+                    )
+                    return
+                }
+
+                // Fallback from on-device recognizer to standard recognizer if offline locale unavailable
+                if (isUsingOnDeviceRecognizer && (error == 12 || error == 13)) {
+                    allowOnDevicePreference = false
+                    destroySpeechRecognizer()
+                    scheduleVoiceRestart(delayMs = 150L)
+                    return
+                }
+
+                // Silence / pause between sentences must keep Continuous Listening active
+                if (error == SpeechRecognizer.ERROR_NO_MATCH ||
+                    error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
+                ) {
+                    if (currentInputConnection != null && isInputViewShown) {
+                        updateListeningUi(partialText = null)
+                        scheduleVoiceRestart(delayMs = 200L)
+                    } else {
+                        stopVoiceSession(clearStatus = true)
+                    }
+                    return
+                }
+
+                if (!currentSettings.voiceAutoRetryEnabled) {
+                    stopVoiceSession(clearStatus = false)
+                    binding?.probhatKeyboardView?.setVoiceState(
+                        listening = false,
+                        statusMessage = "ভয়েস সার্ভিসে ত্রুটি ($error)"
+                    )
+                    return
+                }
+
+                consecutiveServiceErrors++
+                if (consecutiveServiceErrors > 5) {
+                    stopVoiceSession(clearStatus = false)
+                    binding?.probhatKeyboardView?.setVoiceState(
+                        listening = false,
+                        statusMessage = getString(R.string.msg_mic_unavailable)
+                    )
+                    return
+                }
+
+                if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                    destroySpeechRecognizer()
+                }
+                if (currentSettings.voiceInputFeedbackEnabled) {
+                    binding?.probhatKeyboardView?.setVoiceState(
+                        listening = true,
+                        statusMessage = getString(R.string.msg_mic_retrying)
+                    )
+                }
+                scheduleVoiceRestart(delayMs = currentSettings.voiceRetryDelayMs.toLong())
+            }
+
+            override fun onEvent(eventType: Int, params: Bundle?) {}
+        }
+    }
+
+    private fun beginRecognitionUtterance() {
+        if (!isVoiceSessionActive || isRecognizerBusy || currentInputConnection == null) return
+        val hasPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasPerm) {
+            stopVoiceSession(clearStatus = false)
+            binding?.probhatKeyboardView?.setVoiceState(
+                listening = false,
+                statusMessage = getString(R.string.msg_mic_permission_needed)
+            )
+            return
+        }
+
+        val recognizer = ensureSpeechRecognizer()
+        hasPartialComposing = false
+        hasCommittedUtterance = false
+
+        val localeTag = resolveVoiceLocaleTag()
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, currentSettings.voicePartialResultsEnabled)
             putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
         }
 
-        isListeningVoice = true
-        binding?.probhatKeyboardView?.setVoiceState(listening = true, statusMessage = null)
+        isRecognizerBusy = true
         runCatching {
             recognizer.startListening(intent)
         }.onFailure {
-            isListeningVoice = false
+            isRecognizerBusy = false
+            stopVoiceSession(clearStatus = false)
             binding?.probhatKeyboardView?.setVoiceState(
                 listening = false,
                 statusMessage = getString(R.string.msg_mic_unavailable)
@@ -454,12 +685,50 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
     }
 
-    private fun stopVoiceRecognition(clearStatus: Boolean) {
-        if (isListeningVoice) {
+    private fun scheduleVoiceRestart(delayMs: Long) {
+        cancelPendingVoiceRestart()
+        val runnable = Runnable {
+            pendingVoiceRestartRunnable = null
+            if (isVoiceSessionActive && currentInputConnection != null && isInputViewShown) {
+                beginRecognitionUtterance()
+            }
+        }
+        pendingVoiceRestartRunnable = runnable
+        voiceHandler.postDelayed(runnable, delayMs.coerceAtLeast(100L))
+    }
+
+    private fun cancelPendingVoiceRestart() {
+        pendingVoiceRestartRunnable?.let { voiceHandler.removeCallbacks(it) }
+        pendingVoiceRestartRunnable = null
+    }
+
+    private fun updateListeningUi(partialText: String?) {
+        val feedbackOn = currentSettings.voiceInputFeedbackEnabled
+        val localeLabel = if (resolveVoiceLocaleTag().startsWith("bn")) "বাংলা" else "English"
+        val statusMsg = when {
+            !partialText.isNullOrEmpty() && feedbackOn -> partialText
+            feedbackOn -> getString(R.string.msg_mic_listening, localeLabel)
+            else -> null
+        }
+        binding?.probhatKeyboardView?.setVoiceState(
+            listening = true,
+            statusMessage = statusMsg
+        )
+    }
+
+    private fun stopVoiceSession(clearStatus: Boolean) {
+        cancelPendingVoiceRestart()
+        val wasActive = isVoiceSessionActive || isRecognizerBusy
+        isVoiceSessionActive = false
+        isRecognizerBusy = false
+        if (hasPartialComposing) {
+            runCatching { currentInputConnection?.finishComposingText() }
+            hasPartialComposing = false
+        }
+        if (wasActive) {
             runCatching { speechRecognizer?.stopListening() }
             runCatching { speechRecognizer?.cancel() }
         }
-        isListeningVoice = false
         if (clearStatus) {
             binding?.probhatKeyboardView?.setVoiceState(listening = false, statusMessage = null)
         }

@@ -2,6 +2,7 @@ package com.alpha10.probhatferi
 
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
+import com.alpha10.probhatferi.typing.InputConnectionHelper
 import com.alpha10.probhatferi.typing.UnicodeComposer
 import com.alpha10.probhatferi.typing.WordSuggestionEngine
 import org.junit.Assert.assertEquals
@@ -28,13 +29,25 @@ class ProbhatBanglaLayoutTest {
     }
 
     @Test
-    fun specialModificationsArePreserved() {
+    fun allTenKarsAndSpecialModificationsAreMappedDirectly() {
         assertEquals("ঁ", ProbhatBanglaLayout.KEYS.getValue("KeyZ").base)
         assertEquals("ঃ", ProbhatBanglaLayout.KEYS.getValue("KeyZ").shift)
+        assertEquals("ৃ", ProbhatBanglaLayout.KEYS.getValue("KeyA").base)
         assertEquals("ৎ", ProbhatBanglaLayout.KEYS.getValue("KeyA").shift)
+        assertEquals("ু", ProbhatBanglaLayout.KEYS.getValue("KeyS").base)
+        assertEquals("ূ", ProbhatBanglaLayout.KEYS.getValue("KeyS").shift)
+        assertEquals("ি", ProbhatBanglaLayout.KEYS.getValue("KeyD").base)
+        assertEquals("ী", ProbhatBanglaLayout.KEYS.getValue("KeyD").shift)
+        assertEquals("া", ProbhatBanglaLayout.KEYS.getValue("KeyF").base)
+        assertEquals("অ", ProbhatBanglaLayout.KEYS.getValue("KeyF").shift)
+        assertEquals("্", ProbhatBanglaLayout.KEYS.getValue("KeyG").base)
         assertEquals("।", ProbhatBanglaLayout.KEYS.getValue("KeyG").shift)
         assertEquals("ত", ProbhatBanglaLayout.KEYS.getValue("KeyK").base)
         assertEquals("থ", ProbhatBanglaLayout.KEYS.getValue("KeyK").shift)
+        assertEquals("\u09CB", ProbhatBanglaLayout.KEYS.getValue("KeyX").base)
+        assertEquals("\u09CC", ProbhatBanglaLayout.KEYS.getValue("KeyX").shift)
+        assertEquals("ে", ProbhatBanglaLayout.KEYS.getValue("KeyC").base)
+        assertEquals("ৈ", ProbhatBanglaLayout.KEYS.getValue("KeyC").shift)
     }
 
     @Test
@@ -43,7 +56,7 @@ class ProbhatBanglaLayoutTest {
             .filter { !it.verified }
             .map { it.code }
             .toSet()
-        assertEquals(setOf("KeyQ", "KeyW", "KeyP", "KeyF", "KeyX"), unverifiedCodes)
+        assertEquals(setOf("KeyQ", "KeyW", "KeyP", "KeyF"), unverifiedCodes)
         assertFalse(ProbhatBanglaLayout.UNVERIFIED_ITEMS.isEmpty())
     }
 
@@ -56,7 +69,35 @@ class ProbhatBanglaLayoutTest {
     }
 
     @Test
-    fun composesCompositeOKarAndOuKar() {
+    fun composesAllTenIndependentVowelsViaHasantaPlusKar() {
+        val pairs = listOf(
+            "\u09BE" to "আ",
+            "\u09BF" to "ই",
+            "\u09C0" to "ঈ",
+            "\u09C1" to "উ",
+            "\u09C2" to "ঊ",
+            "\u09C3" to "ঋ",
+            "\u09C7" to "এ",
+            "\u09C8" to "ঐ",
+            "\u09CB" to "ও",
+            "\u09CC" to "ঔ"
+        )
+        pairs.forEach { (kar, expectedVowel) ->
+            val res = UnicodeComposer.composeBengaliInput("\u09CD", kar)
+            assertEquals(1, res.deleteBefore)
+            assertEquals(expectedVowel, res.commitText)
+        }
+    }
+
+    @Test
+    fun consonantPlusDirectOKarAndOuKarStayIntact() {
+        assertEquals("\u09CB", UnicodeComposer.composeBengaliInput("ক", "\u09CB").commitText)
+        assertEquals("\u09CC", UnicodeComposer.composeBengaliInput("ক", "\u09CC").commitText)
+        assertEquals("আ", UnicodeComposer.composeBengaliInput("অ", "া").commitText)
+    }
+
+    @Test
+    fun composesLegacyCompositeOKarAndOuKar() {
         val oKar = UnicodeComposer.composeBengaliInput("কে", "\u09BE")
         assertEquals(1, oKar.deleteBefore)
         assertEquals("\u09CB", oKar.commitText)
@@ -64,20 +105,6 @@ class ProbhatBanglaLayoutTest {
         val ouKar = UnicodeComposer.composeBengaliInput("কে", "\u09D7")
         assertEquals(1, ouKar.deleteBefore)
         assertEquals("\u09CC", ouKar.commitText)
-    }
-
-    @Test
-    fun composesIndependentVowelsViaLinkKeyAndAa() {
-        assertEquals("আ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09BE").commitText)
-        assertEquals("ই", UnicodeComposer.composeBengaliInput("\u09CD", "\u09BF").commitText)
-        assertEquals("ঈ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C0").commitText)
-        assertEquals("উ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C1").commitText)
-        assertEquals("ঊ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C2").commitText)
-        assertEquals("ঋ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C3").commitText)
-        assertEquals("এ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C7").commitText)
-        assertEquals("ঐ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C8").commitText)
-        assertEquals("ঔ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09D7").commitText)
-        assertEquals("আ", UnicodeComposer.composeBengaliInput("অ", "া").commitText)
     }
 
     @Test
@@ -97,6 +124,17 @@ class ProbhatBanglaLayoutTest {
         val kto = UnicodeComposer.composeBengaliInput("ক্তে", "া")
         assertEquals(1, kto.deleteBefore)
         assertEquals("ো", kto.commitText)
+    }
+
+    @Test
+    fun englishSelectionCaseConversionCyclesCorrectlyAndSkipsBengali() {
+        assertTrue(InputConnectionHelper.isEligibleEnglishSelection("hello world"))
+        assertFalse(InputConnectionHelper.isEligibleEnglishSelection("বাংলা text"))
+        assertFalse(InputConnectionHelper.isEligibleEnglishSelection("১২৩৪"))
+
+        assertEquals("HELLO WORLD", InputConnectionHelper.convertCaseByMode("hello world", 0))
+        assertEquals("hello world", InputConnectionHelper.convertCaseByMode("HELLO WORLD", 1))
+        assertEquals("Hello World", InputConnectionHelper.convertCaseByMode("hello world", 2))
     }
 
     @Test

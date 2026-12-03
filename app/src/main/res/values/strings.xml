@@ -18,10 +18,12 @@
     <string name="test_box_hint">এখানে ট্যাপ করে PROBHAT FERI কিবোর্ড দিয়ে বাংলা ও English টাইপ করুন…</string>
 
     <string name="section_typing_gestures">Typing &amp; Gestures</string>
-    <string name="section_appearance">Appearance</string>
+    <string name="section_voice_typing">Voice Typing</string>
+    <string name="section_appearance">Appearance &amp; Typography</string>
     <string name="section_language">Language</string>
     <string name="section_symbols_pairing">Symbols, Emoji &amp; Pairing</string>
     <string name="section_clipboard">Clipboard</string>
+    <string name="section_advanced">Advanced</string>
 
     <string name="setting_theme_label">Keyboard Theme</string>
     <string name="setting_theme_dark">Dark</string>
@@ -38,20 +40,52 @@
     <string name="setting_sound">Keypress Sound</string>
     <string name="setting_auto_shift_reset">Auto Shift Reset</string>
     <string name="setting_caps_lock">Caps Lock Support</string>
+    <string name="setting_volume_cursor">Volume Button Cursor Control (ভলিউম কী দিয়ে কার্সর সরানো)</string>
+    <string name="setting_english_selection_case">English Selection Case Conversion (Shift দিয়ে কেস পরিবর্তন)</string>
+    <string name="setting_preview_bubble">Key Press Preview Bubble</string>
+    <string name="setting_preview_duration">Preview Bubble Display Duration: %1$d ms</string>
+    <string name="setting_preview_duration_hint">Milliseconds (50 – 800)</string>
+
+    <string name="setting_voice_enabled">Voice Typing Enabled</string>
+    <string name="setting_voice_continuous_note">Continuous Listening: Always Enabled (বন্ধ করতে Mic বা Stop চাপুন)</string>
+    <string name="setting_voice_lang_mode">Voice Language</string>
+    <string name="voice_lang_follow">Follow Keyboard</string>
+    <string name="voice_lang_bn">বাংলা</string>
+    <string name="voice_lang_en">English</string>
+    <string name="setting_voice_bn_locale">Bengali Recognition Locale</string>
+    <string name="setting_voice_en_locale">English Recognition Locale</string>
+    <string name="setting_voice_auto_retry">Recognition Auto-Retry</string>
+    <string name="setting_voice_retry_delay">Recognition Retry Delay: %1$.1f s</string>
+    <string name="setting_voice_retry_hint">Seconds (0.2 – 5.0)</string>
+    <string name="setting_voice_partial">Partial Result Display</string>
+    <string name="setting_voice_feedback">Voice Input Feedback</string>
 
     <string name="setting_keyboard_height">Keyboard Display Height: %1$d dp</string>
     <string name="setting_key_height">Key Height: %1$d dp</string>
     <string name="setting_key_spacing">Key Spacing: %1$d dp</string>
     <string name="setting_key_padding">Key Padding: %1$d dp</string>
     <string name="setting_corner_radius">Key Corner Radius: %1$d dp</string>
-    <string name="setting_font_size">Font Size: %1$d sp</string>
-    <string name="setting_symbol_size">Symbol Size: %1$d sp</string>
+    <string name="setting_bn_font_size">Bengali Key Font Size: %1$d sp</string>
+    <string name="setting_en_font_size">English Key Font Size: %1$d sp</string>
+    <string name="setting_symbol_size">Symbol Key Font Size: %1$d sp</string>
+    <string name="setting_font_weight">Key Label Font Weight</string>
+    <string name="weight_regular">Regular</string>
+    <string name="weight_medium">Medium</string>
+    <string name="weight_semibold">SemiBold</string>
+    <string name="weight_bold">Bold</string>
+    <string name="btn_reset_fonts">Reset Font Sizes &amp; Weight to Default</string>
+    <string name="setting_preview_text_size">Preview Bubble Text Size: %1$d sp</string>
+    <string name="setting_preview_offset">Preview Bubble Vertical Offset: %1$d dp</string>
     <string name="setting_toolbar_height">Toolbar Height: %1$d dp</string>
     <string name="setting_context_height">Context Row Height: %1$d dp</string>
 
     <string name="setting_default_lang">Default Language</string>
     <string name="setting_lang_bn">বাংলা</string>
     <string name="setting_lang_en">English</string>
+    <string name="setting_lang_order">Available Language Order</string>
+    <string name="lang_order_bn_first">বাংলা → English</string>
+    <string name="lang_order_en_first">English → বাংলা</string>
+    <string name="setting_lang_arrows">Language Switch Arrows on Spacebar (← SPACE →)</string>
     <string name="setting_language_key">Show Language Key on Keyboard</string>
     <string name="setting_number_row">Show Number Row</string>
     <string name="setting_show_key_ids">Show Key IDs</string>
@@ -72,11 +106,17 @@
     <string name="clip_autodelete_24h">After 24 hours</string>
     <string name="clip_autodelete_7d">After 7 days</string>
 
-    <string name="btn_reset_all_settings">Reset All Settings to Default</string>
-    <string name="msg_settings_reset">সকল সেটিংস ডিফল্ট অবস্থায় রিসেট করা হয়েছে</string>
+    <string name="setting_diagnostic_mode">Developer / Diagnostic Mode</string>
+    <string name="btn_reset_new_features">Reset Newly Added Feature Settings</string>
+    <string name="btn_reset_all_settings">Reset All Keyboard Settings to Default</string>
+    <string name="msg_new_settings_reset">নতুন যুক্ত ফিচারের সেটিংস ডিফল্টে রিসেট করা হয়েছে</string>
+    <string name="msg_fonts_reset">ফন্ট সাইজ ও ওয়েট ডিফল্ট অবস্থায় রিসেট করা হয়েছে</string>
+    <string name="msg_settings_reset">সকল কিবোর্ড সেটিংস ডিফল্ট অবস্থায় রিসেট করা হয়েছে</string>
     <string name="msg_mic_permission_needed">ভয়েস টাইপিংয়ের জন্য মাইক্রোফোন অনুমতি প্রয়োজন</string>
-    <string name="msg_mic_listening">শুনছি… কথা বলুন (%1$s)</string>
+    <string name="msg_mic_listening">শুনছি (Continuous)… কথা বলুন (%1$s)</string>
+    <string name="msg_mic_retrying">ভয়েস রিকগনিশন পুনরায় চালু হচ্ছে…</string>
     <string name="msg_mic_unavailable">এই ডিভাইসে Speech Recognition সার্ভিস পাওয়া যায়নি</string>
+    <string name="msg_voice_disabled">Settings-এ Voice Typing বন্ধ করা আছে</string>
 
     <string name="toolbar_settings">Settings</string>
     <string name="toolbar_theme">Theme</string>
@@ -84,6 +124,7 @@
     <string name="toolbar_clipboard">Clipboard</string>
     <string name="toolbar_emoji">Emoji</string>
     <string name="toolbar_edit">Editing Tools</string>
+    <string name="toolbar_reset_keyboard">Return to Main Keyboard</string>
 
     <string name="clipboard_empty">ক্লিপবোর্ড ইতিহাস খালি। টেক্সট কপি করলে এখানে জমা হবে।</string>
     <string name="clipboard_sensitive_hidden">নিরাপত্তার কারণে পাসওয়ার্ড ফিল্ডে ক্লিপবোর্ড প্রদর্শিত হচ্ছে না।</string>

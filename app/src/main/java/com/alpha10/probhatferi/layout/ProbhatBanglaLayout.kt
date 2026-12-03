@@ -91,7 +91,7 @@ object ProbhatBanglaLayout {
         "KeyL" to BanglaKeyMapping("KeyL", "l", "দ", "ধ"),
 
         "KeyZ" to SPECIAL_MODS.getValue("KeyZ"),
-        "KeyX" to BanglaKeyMapping("KeyX", "x", "ও", "ৗ", verified = false),
+        "KeyX" to BanglaKeyMapping("KeyX", "x", "\u09CB", "\u09CC", verified = true, note = "ো (Base) / ৌ (Shift+X)"),
         "KeyC" to BanglaKeyMapping("KeyC", "c", "ে", "ৈ"),
         "KeyV" to BanglaKeyMapping("KeyV", "v", "র", "ল"),
         "KeyB" to BanglaKeyMapping("KeyB", "b", "ন", "ণ"),
@@ -104,7 +104,6 @@ object ProbhatBanglaLayout {
         "KeyW shift: য় (needs review)",
         "KeyP base/shift: ড় / ঢ় (needs review)",
         "KeyF shift: অ (needs review)",
-        "KeyX base/shift: ও / ৗ (needs review)",
         "Bangla Number-row Shift layer: unmapped",
         "Physical keyboard Bangla punctuation keys ([ ] \\ ' ; , . /): unmapped"
     )

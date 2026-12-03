@@ -39,18 +39,20 @@ object UnicodeComposer {
 
     private val KAR_TO_VOWEL = mapOf(
         CAR_A to VOWEL_AA,
-        CAR_I to "\u0987",
-        CAR_II to "\u0988",
-        CAR_U to "\u0989",
-        CAR_UU to "\u098A",
-        CAR_R to "\u098B",
-        CAR_E to "\u098F",
-        CAR_OI to "\u0990",
-        CAR_O to VOWEL_O,
+        CAR_I to "\u0987",    // ই
+        CAR_II to "\u0988",   // ঈ
+        CAR_U to "\u0989",    // উ
+        CAR_UU to "\u098A",   // ঊ
+        CAR_R to "\u098B",    // ঋ
+        CAR_E to "\u098F",    // এ
+        CAR_OI to "\u0990",   // ঐ
+        CAR_O to VOWEL_O,     // ও
         VOWEL_O to VOWEL_O,
-        CAR_OU to "\u0994",
+        CAR_OU to "\u0994",   // ঔ
         AU_MARK to "\u0994"
     )
+
+    fun composeIndependentVowel(kar: String): String? = KAR_TO_VOWEL[kar]
 
     fun composeBengaliInput(beforeText: CharSequence?, newInput: String): ComposeResult {
         if (beforeText.isNullOrEmpty() || newInput.isEmpty()) {
@@ -60,11 +62,12 @@ object UnicodeComposer {
         val before = beforeText.toString()
         val lastChar = before.last().toString()
 
-        // 1. Link key (্) + kar -> independent vowel
-        if (lastChar == HASANTA && KAR_TO_VOWEL.containsKey(newInput)) {
+        // 1. Link key (্) + kar -> independent vowel (আ..ঔ)
+        val independentVowel = KAR_TO_VOWEL[newInput]
+        if (lastChar == HASANTA && independentVowel != null) {
             return ComposeResult(
                 deleteBefore = 1,
-                commitText = KAR_TO_VOWEL.getValue(newInput)
+                commitText = independentVowel
             )
         }
 

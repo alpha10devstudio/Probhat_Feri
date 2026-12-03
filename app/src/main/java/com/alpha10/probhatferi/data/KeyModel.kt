@@ -102,3 +102,21 @@ enum class EditingAction(val label: String) {
     HOME("Line Start"),
     END("Line End")
 }
+
+enum class VoiceLanguageMode {
+    FOLLOW_KEYBOARD,
+    BENGALI,
+    ENGLISH
+}
+
+enum class LanguageOrder(val sequence: List<KeyboardLanguage>) {
+    BENGALI_FIRST(listOf(KeyboardLanguage.BENGALI, KeyboardLanguage.ENGLISH)),
+    ENGLISH_FIRST(listOf(KeyboardLanguage.ENGLISH, KeyboardLanguage.BENGALI))
+}
+
+enum class KeyFontWeightOption(val weight: Int, val label: String) {
+    REGULAR(400, "Regular"),
+    MEDIUM(500, "Medium"),
+    SEMI_BOLD(600, "SemiBold"),
+    BOLD(700, "Bold")
+}

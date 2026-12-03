@@ -4,8 +4,11 @@ import android.Manifest
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
+import android.speech.SpeechRecognizer
+import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.widget.Toast
@@ -17,11 +20,15 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.alpha10.probhatferi.R
 import com.alpha10.probhatferi.data.BracketPairMode
+import com.alpha10.probhatferi.data.KeyFontWeightOption
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
+import com.alpha10.probhatferi.data.LanguageOrder
+import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.ActivityMainBinding
 import com.alpha10.probhatferi.ime.ProbhatFeriImeService
+import com.alpha10.probhatferi.keyboard.FontManager
 import com.alpha10.probhatferi.settings.SettingsRepository
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -36,6 +43,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var settingsRepository: SettingsRepository
+    private lateinit var fontManager: FontManager
     private var isBindingSettings = false
 
     private val micPermissionLauncher = registerForActivityResult(
@@ -47,6 +55,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.msg_mic_permission_needed)
         }
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+        refreshDiagnosticsIfVisible()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -55,6 +64,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         settingsRepository = SettingsRepository(applicationContext)
+        fontManager = FontManager(applicationContext)
 
         binding.btnEnableIme.setOnClickListener {
             startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
@@ -78,6 +88,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         refreshImeStatus()
+        refreshDiagnosticsIfVisible()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -185,6 +196,49 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch { settingsRepository.setSpaceSwipeLanguageSwitch(checked) }
             }
         }
+        binding.switchVolumeCursor.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setVolumeCursorControlEnabled(checked) }
+            }
+        }
+        binding.switchEnglishCaseConvert.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch {
+                    settingsRepository.setEnglishSelectionCaseConversionEnabled(checked)
+                }
+            }
+        }
+        binding.switchPreviewBubble.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setPreviewBubbleEnabled(checked) }
+            }
+        }
+        binding.sliderPreviewDuration.addOnChangeListener { _, value, fromUser ->
+            val ms = value.roundToInt().coerceIn(
+                KeyboardSettings.MIN_PREVIEW_DURATION_MS,
+                KeyboardSettings.MAX_PREVIEW_DURATION_MS
+            )
+            binding.tvPreviewDuration.text = getString(R.string.setting_preview_duration, ms)
+            if (fromUser && !isBindingSettings) {
+                if (binding.etPreviewDurationMs.text?.toString() != ms.toString()) {
+                    binding.etPreviewDurationMs.setText(ms.toString())
+                }
+                lifecycleScope.launch { settingsRepository.setPreviewBubbleDurationMs(ms) }
+            }
+        }
+        binding.etPreviewDurationMs.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                commitPreviewDurationInput()
+                true
+            } else {
+                false
+            }
+        }
+        binding.etPreviewDurationMs.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus && !isBindingSettings) {
+                commitPreviewDurationInput()
+            }
+        }
         binding.switchHaptic.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) {
                 lifecycleScope.launch { settingsRepository.setHapticFeedbackEnabled(checked) }
@@ -206,7 +260,77 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        // Appearance
+        // Voice Typing
+        binding.switchVoiceTypingEnabled.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setVoiceTypingEnabled(checked) }
+            }
+        }
+        binding.rgVoiceLanguageMode.setOnCheckedChangeListener { _, checkedId ->
+            if (isBindingSettings) return@setOnCheckedChangeListener
+            val mode = when (checkedId) {
+                R.id.rbVoiceBn -> VoiceLanguageMode.BENGALI
+                R.id.rbVoiceEn -> VoiceLanguageMode.ENGLISH
+                else -> VoiceLanguageMode.FOLLOW_KEYBOARD
+            }
+            lifecycleScope.launch { settingsRepository.setVoiceLanguageMode(mode) }
+        }
+        binding.rgVoiceBnLocale.setOnCheckedChangeListener { _, checkedId ->
+            if (isBindingSettings) return@setOnCheckedChangeListener
+            val locale = if (checkedId == R.id.rbVoiceBnIn) "bn-IN" else "bn-BD"
+            lifecycleScope.launch { settingsRepository.setBengaliVoiceLocale(locale) }
+        }
+        binding.rgVoiceEnLocale.setOnCheckedChangeListener { _, checkedId ->
+            if (isBindingSettings) return@setOnCheckedChangeListener
+            val locale = when (checkedId) {
+                R.id.rbVoiceEnGb -> "en-GB"
+                R.id.rbVoiceEnIn -> "en-IN"
+                else -> "en-US"
+            }
+            lifecycleScope.launch { settingsRepository.setEnglishVoiceLocale(locale) }
+        }
+        binding.switchVoiceAutoRetry.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setVoiceAutoRetryEnabled(checked) }
+            }
+        }
+        binding.sliderVoiceRetryDelay.addOnChangeListener { _, value, fromUser ->
+            val sec = ((value * 10f).roundToInt() / 10f).coerceIn(0.2f, 5.0f)
+            val ms = (sec * 1000f).roundToInt()
+            binding.tvVoiceRetryDelay.text = getString(R.string.setting_voice_retry_delay, sec)
+            if (fromUser && !isBindingSettings) {
+                val formatted = String.format(Locale.US, "%.1f", sec)
+                if (binding.etVoiceRetrySec.text?.toString() != formatted) {
+                    binding.etVoiceRetrySec.setText(formatted)
+                }
+                lifecycleScope.launch { settingsRepository.setVoiceRetryDelayMs(ms) }
+            }
+        }
+        binding.etVoiceRetrySec.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                commitVoiceRetryDelayInput()
+                true
+            } else {
+                false
+            }
+        }
+        binding.etVoiceRetrySec.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus && !isBindingSettings) {
+                commitVoiceRetryDelayInput()
+            }
+        }
+        binding.switchVoicePartialResults.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setVoicePartialResultsEnabled(checked) }
+            }
+        }
+        binding.switchVoiceFeedback.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setVoiceInputFeedbackEnabled(checked) }
+            }
+        }
+
+        // Appearance & Typography
         binding.rgTheme.setOnCheckedChangeListener { _, checkedId ->
             if (isBindingSettings) return@setOnCheckedChangeListener
             val mode = when (checkedId) {
@@ -251,11 +375,18 @@ class MainActivity : AppCompatActivity() {
                 lifecycleScope.launch { settingsRepository.setCornerRadiusDp(v) }
             }
         }
-        binding.sliderFontSize.addOnChangeListener { _, value, fromUser ->
+        binding.sliderBnFontSize.addOnChangeListener { _, value, fromUser ->
             val v = value.roundToInt()
-            binding.tvFontSize.text = getString(R.string.setting_font_size, v)
+            binding.tvBnFontSize.text = getString(R.string.setting_bn_font_size, v)
             if (fromUser && !isBindingSettings) {
-                lifecycleScope.launch { settingsRepository.setFontSizeSp(v) }
+                lifecycleScope.launch { settingsRepository.setBengaliFontSizeSp(v) }
+            }
+        }
+        binding.sliderEnFontSize.addOnChangeListener { _, value, fromUser ->
+            val v = value.roundToInt()
+            binding.tvEnFontSize.text = getString(R.string.setting_en_font_size, v)
+            if (fromUser && !isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setEnglishFontSizeSp(v) }
             }
         }
         binding.sliderSymbolSize.addOnChangeListener { _, value, fromUser ->
@@ -263,6 +394,36 @@ class MainActivity : AppCompatActivity() {
             binding.tvSymbolSize.text = getString(R.string.setting_symbol_size, v)
             if (fromUser && !isBindingSettings) {
                 lifecycleScope.launch { settingsRepository.setSymbolSizeSp(v) }
+            }
+        }
+        binding.rgFontWeight.setOnCheckedChangeListener { _, checkedId ->
+            if (isBindingSettings) return@setOnCheckedChangeListener
+            val weight = when (checkedId) {
+                R.id.rbWeightMedium -> KeyFontWeightOption.MEDIUM
+                R.id.rbWeightSemiBold -> KeyFontWeightOption.SEMI_BOLD
+                R.id.rbWeightBold -> KeyFontWeightOption.BOLD
+                else -> KeyFontWeightOption.REGULAR
+            }
+            lifecycleScope.launch { settingsRepository.setKeyFontWeight(weight) }
+        }
+        binding.btnResetFontSettings.setOnClickListener {
+            lifecycleScope.launch {
+                settingsRepository.resetFontSettingsToDefaults()
+                Toast.makeText(this@MainActivity, R.string.msg_fonts_reset, Toast.LENGTH_SHORT).show()
+            }
+        }
+        binding.sliderPreviewTextSize.addOnChangeListener { _, value, fromUser ->
+            val v = value.roundToInt()
+            binding.tvPreviewTextSize.text = getString(R.string.setting_preview_text_size, v)
+            if (fromUser && !isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setPreviewBubbleTextSizeSp(v) }
+            }
+        }
+        binding.sliderPreviewOffset.addOnChangeListener { _, value, fromUser ->
+            val v = value.roundToInt()
+            binding.tvPreviewOffset.text = getString(R.string.setting_preview_offset, v)
+            if (fromUser && !isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setPreviewBubbleVerticalOffsetDp(v) }
             }
         }
         binding.sliderToolbarHeight.addOnChangeListener { _, value, fromUser ->
@@ -289,6 +450,20 @@ class MainActivity : AppCompatActivity() {
                 KeyboardLanguage.BENGALI
             }
             lifecycleScope.launch { settingsRepository.setDefaultLanguage(lang) }
+        }
+        binding.rgLanguageOrder.setOnCheckedChangeListener { _, checkedId ->
+            if (isBindingSettings) return@setOnCheckedChangeListener
+            val order = if (checkedId == R.id.rbOrderEnFirst) {
+                LanguageOrder.ENGLISH_FIRST
+            } else {
+                LanguageOrder.BENGALI_FIRST
+            }
+            lifecycleScope.launch { settingsRepository.setAvailableLanguageOrder(order) }
+        }
+        binding.switchLanguageArrows.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setLanguageArrowsVisible(checked) }
+            }
         }
         binding.switchLanguageKey.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) {
@@ -358,7 +533,18 @@ class MainActivity : AppCompatActivity() {
             lifecycleScope.launch { settingsRepository.setClipboardAutoDeleteHours(hours) }
         }
 
-        // Reset All
+        // Advanced & Diagnostics
+        binding.switchDiagnosticMode.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setDeveloperDiagnosticMode(checked) }
+            }
+        }
+        binding.btnResetNewFeatureSettings.setOnClickListener {
+            lifecycleScope.launch {
+                settingsRepository.resetNewFeatureSettings()
+                Toast.makeText(this@MainActivity, R.string.msg_new_settings_reset, Toast.LENGTH_SHORT).show()
+            }
+        }
         binding.btnResetAllSettings.setOnClickListener {
             lifecycleScope.launch {
                 settingsRepository.resetToDefaults()
@@ -391,6 +577,74 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun commitPreviewDurationInput() {
+        val parsed = binding.etPreviewDurationMs.text?.toString()?.trim()?.toIntOrNull()
+        val snapped = ((parsed ?: KeyboardSettings.DEFAULT_PREVIEW_DURATION_MS) / 10f)
+            .roundToInt() * 10
+        val clamped = snapped.coerceIn(
+            KeyboardSettings.MIN_PREVIEW_DURATION_MS,
+            KeyboardSettings.MAX_PREVIEW_DURATION_MS
+        )
+        binding.etPreviewDurationMs.setText(clamped.toString())
+        binding.etPreviewDurationMs.error = if (parsed == null || parsed < 50 || parsed > 800) {
+            "Range 50–800"
+        } else {
+            null
+        }
+        lifecycleScope.launch {
+            settingsRepository.setPreviewBubbleDurationMs(clamped)
+        }
+    }
+
+    private fun commitVoiceRetryDelayInput() {
+        val raw = binding.etVoiceRetrySec.text?.toString()?.trim()?.replace(',', '.')
+        val parsed = raw?.toFloatOrNull()
+        val validSec = if (parsed != null && !parsed.isNaN() && !parsed.isInfinite()) {
+            parsed.coerceIn(0.2f, 5.0f)
+        } else {
+            1.0f
+        }
+        val snappedMs = ((validSec * 10f).roundToInt() * 100).coerceIn(
+            KeyboardSettings.MIN_VOICE_RETRY_DELAY_MS,
+            KeyboardSettings.MAX_VOICE_RETRY_DELAY_MS
+        )
+        val normalizedSec = snappedMs / 1000f
+        binding.etVoiceRetrySec.setText(String.format(Locale.US, "%.1f", normalizedSec))
+        binding.etVoiceRetrySec.error = if (parsed == null || parsed < 0.2f || parsed > 5.0f) {
+            "Range 0.2–5.0"
+        } else {
+            null
+        }
+        lifecycleScope.launch {
+            settingsRepository.setVoiceRetryDelayMs(snappedMs)
+        }
+    }
+
+    private fun refreshDiagnosticsIfVisible() {
+        if (binding.tvDiagnosticsPanel.visibility != View.VISIBLE) return
+        val micGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        val speechAvailable = SpeechRecognizer.isRecognitionAvailable(this)
+        val onDeviceAvailable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
+        } else {
+            false
+        }
+        val fonts = fontManager.buildDiagnosticReport()
+
+        binding.tvDiagnosticsPanel.text = buildString {
+            appendLine("Speech Recognition Available: $speechAvailable")
+            appendLine("On-Device Recognition (API 31+): $onDeviceAvailable")
+            appendLine("RECORD_AUDIO Permission: ${if (micGranted) "GRANTED" else "DENIED"}")
+            appendLine("---")
+            appendLine("Font inter_english: ${if (fonts.englishLoaded) "Loaded" else "System Fallback"} (Glyph 'A': ${fonts.englishSampleSupported})")
+            appendLine("Font notosans_bengali: ${if (fonts.bengaliLoaded) "Loaded" else "System Fallback"} (Glyph 'ক': ${fonts.bengaliSampleSupported})")
+            append("Font notosans_symbols2: ${if (fonts.symbols2Loaded) "Loaded" else "System Fallback"} (Glyph '₿': ${fonts.symbols2SampleSupported})")
+        }
+    }
+
     private fun observeSettings() {
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -404,19 +658,60 @@ class MainActivity : AppCompatActivity() {
                         KeyboardSettings.MIN_LONG_PRESS_SEC,
                         KeyboardSettings.MAX_LONG_PRESS_SEC
                     )
-                    binding.sliderLongPressDelay.value = ((sec * 100f).roundToInt() / 100f)
+                    binding.sliderLongPressDelay.value =
+                        ((sec * 100f).roundToInt() / 100f).coerceIn(0.15f, 1.00f)
                     binding.tvLongPressDelay.text = getString(R.string.setting_long_press_delay, sec)
                     if (!binding.etLongPressSec.hasFocus()) {
                         binding.etLongPressSec.setText(String.format(Locale.US, "%.2f", sec))
                         binding.etLongPressSec.error = null
                     }
                     binding.switchSpaceSwipeLang.isChecked = s.spaceSwipeLanguageSwitch
+                    binding.switchVolumeCursor.isChecked = s.volumeCursorControlEnabled
+                    binding.switchEnglishCaseConvert.isChecked = s.englishSelectionCaseConversionEnabled
+                    binding.switchPreviewBubble.isChecked = s.previewBubbleEnabled
+                    val durSnapped = ((s.previewBubbleDurationMs / 10f).roundToInt() * 10)
+                        .coerceIn(50, 800)
+                    binding.sliderPreviewDuration.value = durSnapped.toFloat()
+                    binding.tvPreviewDuration.text = getString(R.string.setting_preview_duration, durSnapped)
+                    if (!binding.etPreviewDurationMs.hasFocus()) {
+                        binding.etPreviewDurationMs.setText(durSnapped.toString())
+                        binding.etPreviewDurationMs.error = null
+                    }
                     binding.switchHaptic.isChecked = s.hapticFeedbackEnabled
                     binding.switchKeypressSound.isChecked = s.keypressSoundEnabled
                     binding.switchAutoShiftReset.isChecked = s.autoShiftReset
                     binding.switchCapsLock.isChecked = s.capsLockEnabled
 
-                    // Appearance
+                    // Voice Typing
+                    binding.switchVoiceTypingEnabled.isChecked = s.voiceTypingEnabled
+                    when (s.voiceLanguageMode) {
+                        VoiceLanguageMode.FOLLOW_KEYBOARD -> binding.rgVoiceLanguageMode.check(R.id.rbVoiceFollow)
+                        VoiceLanguageMode.BENGALI -> binding.rgVoiceLanguageMode.check(R.id.rbVoiceBn)
+                        VoiceLanguageMode.ENGLISH -> binding.rgVoiceLanguageMode.check(R.id.rbVoiceEn)
+                    }
+                    binding.rgVoiceBnLocale.check(
+                        if (s.bengaliVoiceLocale == "bn-IN") R.id.rbVoiceBnIn else R.id.rbVoiceBnBd
+                    )
+                    binding.rgVoiceEnLocale.check(
+                        when (s.englishVoiceLocale) {
+                            "en-GB" -> R.id.rbVoiceEnGb
+                            "en-IN" -> R.id.rbVoiceEnIn
+                            else -> R.id.rbVoiceEnUs
+                        }
+                    )
+                    binding.switchVoiceAutoRetry.isChecked = s.voiceAutoRetryEnabled
+                    val retrySec = (((s.voiceRetryDelayMs / 1000f) * 10f).roundToInt() / 10f)
+                        .coerceIn(0.2f, 5.0f)
+                    binding.sliderVoiceRetryDelay.value = retrySec
+                    binding.tvVoiceRetryDelay.text = getString(R.string.setting_voice_retry_delay, retrySec)
+                    if (!binding.etVoiceRetrySec.hasFocus()) {
+                        binding.etVoiceRetrySec.setText(String.format(Locale.US, "%.1f", retrySec))
+                        binding.etVoiceRetrySec.error = null
+                    }
+                    binding.switchVoicePartialResults.isChecked = s.voicePartialResultsEnabled
+                    binding.switchVoiceFeedback.isChecked = s.voiceInputFeedbackEnabled
+
+                    // Appearance & Typography
                     when (s.themeMode) {
                         KeyboardThemeMode.DARK -> binding.rgTheme.check(R.id.rbThemeDark)
                         KeyboardThemeMode.LIGHT -> binding.rgTheme.check(R.id.rbThemeLight)
@@ -437,11 +732,27 @@ class MainActivity : AppCompatActivity() {
                     binding.sliderCornerRadius.value = s.cornerRadiusDp.toFloat()
                     binding.tvCornerRadius.text = getString(R.string.setting_corner_radius, s.cornerRadiusDp)
 
-                    binding.sliderFontSize.value = s.fontSizeSp.toFloat()
-                    binding.tvFontSize.text = getString(R.string.setting_font_size, s.fontSizeSp)
+                    binding.sliderBnFontSize.value = s.bengaliFontSizeSp.toFloat()
+                    binding.tvBnFontSize.text = getString(R.string.setting_bn_font_size, s.bengaliFontSizeSp)
+
+                    binding.sliderEnFontSize.value = s.englishFontSizeSp.toFloat()
+                    binding.tvEnFontSize.text = getString(R.string.setting_en_font_size, s.englishFontSizeSp)
 
                     binding.sliderSymbolSize.value = s.symbolSizeSp.toFloat()
                     binding.tvSymbolSize.text = getString(R.string.setting_symbol_size, s.symbolSizeSp)
+
+                    when (s.keyFontWeight) {
+                        KeyFontWeightOption.REGULAR -> binding.rgFontWeight.check(R.id.rbWeightRegular)
+                        KeyFontWeightOption.MEDIUM -> binding.rgFontWeight.check(R.id.rbWeightMedium)
+                        KeyFontWeightOption.SEMI_BOLD -> binding.rgFontWeight.check(R.id.rbWeightSemiBold)
+                        KeyFontWeightOption.BOLD -> binding.rgFontWeight.check(R.id.rbWeightBold)
+                    }
+
+                    binding.sliderPreviewTextSize.value = s.previewBubbleTextSizeSp.toFloat()
+                    binding.tvPreviewTextSize.text = getString(R.string.setting_preview_text_size, s.previewBubbleTextSizeSp)
+
+                    binding.sliderPreviewOffset.value = s.previewBubbleVerticalOffsetDp.toFloat()
+                    binding.tvPreviewOffset.text = getString(R.string.setting_preview_offset, s.previewBubbleVerticalOffsetDp)
 
                     binding.sliderToolbarHeight.value = s.toolbarHeightDp.toFloat()
                     binding.tvToolbarHeight.text = getString(R.string.setting_toolbar_height, s.toolbarHeightDp)
@@ -454,6 +765,11 @@ class MainActivity : AppCompatActivity() {
                         KeyboardLanguage.BENGALI -> binding.rgDefaultLanguage.check(R.id.rbLangBengali)
                         KeyboardLanguage.ENGLISH -> binding.rgDefaultLanguage.check(R.id.rbLangEnglish)
                     }
+                    when (s.availableLanguageOrder) {
+                        LanguageOrder.BENGALI_FIRST -> binding.rgLanguageOrder.check(R.id.rbOrderBnFirst)
+                        LanguageOrder.ENGLISH_FIRST -> binding.rgLanguageOrder.check(R.id.rbOrderEnFirst)
+                    }
+                    binding.switchLanguageArrows.isChecked = s.languageArrowsVisible
                     binding.switchLanguageKey.isChecked = s.languageKeyEnabled
                     binding.switchNumberRow.isChecked = s.numberRowEnabled
                     binding.switchShowKeyIds.isChecked = s.showKeyIds
@@ -479,6 +795,15 @@ class MainActivity : AppCompatActivity() {
                         168 -> binding.rgClipAutoDelete.check(R.id.rbClip7d)
                         else -> binding.rgClipAutoDelete.check(R.id.rbClipNever)
                     }
+
+                    // Advanced & Diagnostics
+                    binding.switchDiagnosticMode.isChecked = s.developerDiagnosticMode
+                    binding.tvDiagnosticsPanel.visibility = if (s.developerDiagnosticMode) {
+                        View.VISIBLE
+                    } else {
+                        View.GONE
+                    }
+                    refreshDiagnosticsIfVisible()
 
                     isBindingSettings = false
                 }
