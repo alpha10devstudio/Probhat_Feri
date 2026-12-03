@@ -122,7 +122,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 }
                 val mapped = mapPhysicalKeyToBangla(keyCode, event.isShiftPressed)
                 if (mapped != null) {
-                    inputHelper.commitText(currentInputConnection, mapped)
+                    inputHelper.commitBengaliText(currentInputConnection, mapped)
                     return true
                 }
             }
@@ -138,7 +138,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onCommitText(text: String) {
-        inputHelper.commitText(currentInputConnection, text)
+        val kbView = binding?.probhatKeyboardView
+        val lang = kbView?.getLanguage() ?: currentSettings.defaultLanguage
+        if (lang == KeyboardLanguage.BENGALI && kbView?.isSymbolMode() != true) {
+            inputHelper.commitBengaliText(currentInputConnection, text)
+        } else {
+            inputHelper.commitText(currentInputConnection, text)
+        }
     }
 
     override fun onCommitPair(open: String, close: String) {

@@ -66,6 +66,30 @@ class InputConnectionHelper {
         }.getOrDefault(false)
     }
 
+    fun commitBengaliText(ic: InputConnection?, text: String): Boolean {
+        if (ic == null || text.isEmpty()) return false
+        return runCatching {
+            val before = ic.getTextBeforeCursor(8, 0)
+            val composed = UnicodeComposer.composeBengaliInput(before, text)
+            if (composed.deleteBefore > 0) {
+                ic.beginBatchEdit()
+                val deleted = ic.deleteSurroundingText(composed.deleteBefore, 0)
+                val committed = if (deleted) {
+                    ic.commitText(composed.commitText, 1)
+                } else {
+                    ic.commitText(text, 1)
+                }
+                ic.endBatchEdit()
+                committed
+            } else {
+                ic.commitText(composed.commitText, 1)
+            }
+        }.getOrElse {
+            runCatching { ic.endBatchEdit() }
+            commitText(ic, text)
+        }
+    }
+
     fun commitPair(
         ic: InputConnection?,
         open: String,

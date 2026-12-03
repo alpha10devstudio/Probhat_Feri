@@ -174,11 +174,15 @@ export default function App() {
                 Push this repository to GitHub to trigger <code>.github/workflows/android-debug-apk.yml</code>:
               </p>
               <ol className="text-sm text-[#9aa3ad] space-y-1.5 list-decimal list-inside">
-                <li>JDK 17 (Temurin) + Android SDK setup</li>
-                <li>Gradle 8.7 auto-wrapper bootstrap if wrapper jar is absent</li>
+                <li>JDK 17 (Temurin) + Android SDK + Gradle 8.7 setup</li>
+                <li>
+                  Decodes <code>ANDROID_KEYSTORE_BASE64</code> with <code>KEYSTORE_PASSWORD</code>,{' '}
+                  <code>KEY_ALIAS</code> &amp; <code>KEY_PASSWORD</code> when configured
+                </li>
                 <li>Runs <code>./gradlew testDebugUnitTest</code></li>
-                <li>Builds <code>./gradlew assembleDebug</code></li>
-                <li>Uploads <code>probhat-feri-debug-apk</code> artifact (no signing secret needed)</li>
+                <li>
+                  Builds signed <code>app-debug.apk</code> and <code>app-release.apk</code> so updates install seamlessly
+                </li>
               </ol>
             </div>
 

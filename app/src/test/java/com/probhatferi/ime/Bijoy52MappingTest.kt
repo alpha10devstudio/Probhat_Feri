@@ -49,4 +49,48 @@ class Bijoy52MappingTest {
         val enLen = UnicodeComposer.backspaceDeleteLength("abc", KeyboardLanguage.ENGLISH)
         assertEquals(1, enLen)
     }
+
+    @Test
+    fun composesCompositeOKarAndOuKar() {
+        val oKar = UnicodeComposer.composeBengaliInput("কে", "\u09BE")
+        assertEquals(1, oKar.deleteBefore)
+        assertEquals("\u09CB", oKar.commitText) // ো
+
+        val ouKar = UnicodeComposer.composeBengaliInput("কে", "\u09D7")
+        assertEquals(1, ouKar.deleteBefore)
+        assertEquals("\u09CC", ouKar.commitText) // ৌ
+    }
+
+    @Test
+    fun composesIndependentVowelsViaLinkKeyAndAa() {
+        assertEquals("আ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09BE").commitText)
+        assertEquals("ই", UnicodeComposer.composeBengaliInput("\u09CD", "\u09BF").commitText)
+        assertEquals("ঈ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C0").commitText)
+        assertEquals("উ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C1").commitText)
+        assertEquals("ঊ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C2").commitText)
+        assertEquals("ঋ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C3").commitText)
+        assertEquals("এ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C7").commitText)
+        assertEquals("ঐ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09C8").commitText)
+        assertEquals("ঔ", UnicodeComposer.composeBengaliInput("\u09CD", "\u09D7").commitText)
+        assertEquals("আ", UnicodeComposer.composeBengaliInput("অ", "া").commitText)
+    }
+
+    @Test
+    fun reordersPreKarBeforeConsonantAndConjunct() {
+        val ki = UnicodeComposer.composeBengaliInput("ি", "ক")
+        assertEquals(1, ki.deleteBefore)
+        assertEquals("কি", ki.commitText)
+
+        val stepHasanta = UnicodeComposer.composeBengaliInput("কি", "্")
+        assertEquals(1, stepHasanta.deleteBefore)
+        assertEquals("্ি", stepHasanta.commitText)
+
+        val kshi = UnicodeComposer.composeBengaliInput("ক্ি", "ষ")
+        assertEquals(1, kshi.deleteBefore)
+        assertEquals("ষি", kshi.commitText)
+
+        val kto = UnicodeComposer.composeBengaliInput("ক্তে", "া")
+        assertEquals(1, kto.deleteBefore)
+        assertEquals("ো", kto.commitText)
+    }
 }

@@ -124,6 +124,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     fun getLanguage(): KeyboardLanguage = language
 
+    fun isSymbolMode(): Boolean = symbolMode
+
     fun setCapsLockActive(active: Boolean) {
         shiftState = if (active) ShiftState.CAPS_LOCK else ShiftState.OFF
         render()

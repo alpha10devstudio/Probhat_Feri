@@ -1,4 +1,4 @@
-name: Android Debug APK Build
+name: Android APK Build & Sign
 
 on:
   push:
@@ -8,8 +8,8 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-debug-apk:
-    name: Build Probhat Feri Debug APK
+  build-apk:
+    name: Build Probhat Feri APK
     runs-on: ubuntu-latest
 
     steps:
@@ -30,6 +30,27 @@ jobs:
         with:
           gradle-version: 8.7
 
+      - name: Prepare Release Keystore (if secrets configured)
+        id: keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PWD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS_VAL: ${{ secrets.KEY_ALIAS }}
+          KEY_PWD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PWD" ] && [ -n "$KEY_ALIAS_VAL" ] && [ -n "$KEY_PWD" ]; then
+            echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > "${{ runner.temp }}/release-keystore.jks"
+            echo "ANDROID_KEYSTORE_PATH=${{ runner.temp }}/release-keystore.jks" >> "$GITHUB_ENV"
+            echo "KEYSTORE_PASSWORD=$KEYSTORE_PWD" >> "$GITHUB_ENV"
+            echo "KEY_ALIAS=$KEY_ALIAS_VAL" >> "$GITHUB_ENV"
+            echo "KEY_PASSWORD=$KEY_PWD" >> "$GITHUB_ENV"
+            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+            echo "Release signing keystore prepared."
+          else
+            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+            echo "Signing secrets unavailable (e.g. fork PR). Building with default debug keystore."
+          fi
+
       - name: Ensure Gradle Wrapper and Run Unit Tests
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
@@ -41,14 +62,26 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Verify APK output
+      - name: Build Signed Release APK
+        if: steps.keystore.outputs.has_keystore == 'true'
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Verify APK outputs
         run: |
-          APK_PATH="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$APK_PATH" ]; then
-            echo "Debug APK not found at $APK_PATH"
+          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -f "$DEBUG_APK" ]; then
+            echo "Debug APK not found at $DEBUG_APK"
             exit 1
           fi
-          ls -lh "$APK_PATH"
+          ls -lh "$DEBUG_APK"
+          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+            RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+            if [ ! -f "$RELEASE_APK" ]; then
+              echo "Release APK not found at $RELEASE_APK"
+              exit 1
+            fi
+            ls -lh "$RELEASE_APK"
+          fi
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -57,3 +90,16 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Upload Signed Release APK Artifact
+        if: steps.keystore.outputs.has_keystore == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: probhat-feri-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "${{ runner.temp }}/release-keystore.jks"
