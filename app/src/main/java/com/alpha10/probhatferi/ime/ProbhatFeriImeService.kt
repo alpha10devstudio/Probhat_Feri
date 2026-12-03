@@ -25,7 +25,6 @@ import com.alpha10.probhatferi.data.ExtraSymbolItem
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
-import com.alpha10.probhatferi.data.SymbolCategory
 import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.KeyboardRootBinding
 import com.alpha10.probhatferi.keyboard.ProbhatKeyboardView
@@ -200,7 +199,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 }
                 val mapped = mapPhysicalKeyToBangla(keyCode, event.isShiftPressed)
                 if (mapped != null) {
-                    inputHelper.commitBengaliText(currentInputConnection, mapped)
+                    inputHelper.commitBengaliText(currentInputConnection, mapped, currentSettings, editorProfile)
                     refreshSuggestions()
                     return true
                 }
@@ -236,9 +235,9 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         val kbView = binding?.probhatKeyboardView
         val lang = kbView?.getLanguage() ?: currentSettings.defaultLanguage
         if (lang == KeyboardLanguage.BENGALI && kbView?.isSymbolMode() != true) {
-            inputHelper.commitBengaliText(currentInputConnection, text)
+            inputHelper.commitBengaliText(currentInputConnection, text, currentSettings, editorProfile)
         } else {
-            inputHelper.commitText(currentInputConnection, text)
+            inputHelper.commitSmartPunctuation(currentInputConnection, text, currentSettings, editorProfile)
         }
         refreshSuggestions()
     }
@@ -331,16 +330,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         refreshSuggestions()
     }
 
-    override fun onSymbolCategorySelected(category: SymbolCategory) {
-        if (currentSettings.rememberLastSymbolCategory) {
-            serviceScope.launch {
-                settingsRepository.setLastSymbolCategory(category)
-            }
-        }
-    }
-
     override fun onExtraSymbolSelected(item: ExtraSymbolItem) {
-        inputHelper.commitText(currentInputConnection, item.output)
+        inputHelper.commitSmartPunctuation(currentInputConnection, item.output, currentSettings, editorProfile)
         serviceScope.launch {
             settingsRepository.recordRecentSymbol(item, currentSettings.recentSymbolsLimit)
         }

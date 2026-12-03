@@ -16,7 +16,6 @@ import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
 import com.alpha10.probhatferi.data.LanguageOrder
-import com.alpha10.probhatferi.data.SymbolCategory
 import com.alpha10.probhatferi.data.VoiceLanguageMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -44,6 +43,7 @@ class SettingsRepository(private val context: Context) {
         val ENGLISH_SELECTION_CASE = booleanPreferencesKey("english_selection_case")
         val PREVIEW_BUBBLE_ENABLED = booleanPreferencesKey("preview_bubble_enabled")
         val PREVIEW_BUBBLE_DURATION_MS = intPreferencesKey("preview_bubble_duration_ms")
+        val SMART_PUNCTUATION_ENABLED = booleanPreferencesKey("smart_punctuation_enabled")
 
         val VOICE_TYPING_ENABLED = booleanPreferencesKey("voice_typing_enabled")
         val VOICE_LANGUAGE_MODE = stringPreferencesKey("voice_language_mode")
@@ -72,7 +72,6 @@ class SettingsRepository(private val context: Context) {
 
         val DEFAULT_LANGUAGE = stringPreferencesKey("default_language")
         val AVAILABLE_LANGUAGE_ORDER = stringPreferencesKey("available_language_order")
-        val LANGUAGE_ARROWS_VISIBLE = booleanPreferencesKey("language_arrows_visible")
         val LANGUAGE_KEY_ENABLED = booleanPreferencesKey("language_key_enabled")
         val NUMBER_ROW_ENABLED = booleanPreferencesKey("number_row_enabled")
         val SHOW_KEY_IDS = booleanPreferencesKey("show_key_ids")
@@ -80,8 +79,6 @@ class SettingsRepository(private val context: Context) {
         val BRACKET_PAIR_MODE = stringPreferencesKey("bracket_pair_mode")
         val TYPE_OVER_ENABLED = booleanPreferencesKey("type_over_enabled")
         val BACKSPACE_PAIR_DELETE = booleanPreferencesKey("backspace_pair_delete")
-        val REMEMBER_LAST_SYMBOL_CAT = booleanPreferencesKey("remember_last_symbol_cat")
-        val LAST_SYMBOL_CATEGORY = stringPreferencesKey("last_symbol_category")
         val RECENT_SYMBOLS_LIMIT = intPreferencesKey("recent_symbols_limit")
         val RECENT_SYMBOLS_JSON = stringPreferencesKey("recent_symbols_json")
         val RECENT_EMOJIS_JSON = stringPreferencesKey("recent_emojis_json")
@@ -101,10 +98,6 @@ class SettingsRepository(private val context: Context) {
             }
         }
         .map { prefs ->
-            val rememberCat = prefs[Keys.REMEMBER_LAST_SYMBOL_CAT] ?: true
-            val savedCategory = prefs[Keys.LAST_SYMBOL_CATEGORY]?.let {
-                runCatching { SymbolCategory.valueOf(it) }.getOrNull()
-            } ?: SymbolCategory.RECENT
             val legacyFontSp = prefs[Keys.FONT_SIZE_SP]
 
             KeyboardSettings(
@@ -130,6 +123,7 @@ class SettingsRepository(private val context: Context) {
                         KeyboardSettings.MIN_PREVIEW_DURATION_MS,
                         KeyboardSettings.MAX_PREVIEW_DURATION_MS
                     ),
+                smartPunctuationEnabled = prefs[Keys.SMART_PUNCTUATION_ENABLED] ?: true,
 
                 voiceTypingEnabled = prefs[Keys.VOICE_TYPING_ENABLED] ?: true,
                 voiceLanguageMode = prefs[Keys.VOICE_LANGUAGE_MODE]?.let {
@@ -201,7 +195,6 @@ class SettingsRepository(private val context: Context) {
                 availableLanguageOrder = prefs[Keys.AVAILABLE_LANGUAGE_ORDER]?.let {
                     runCatching { LanguageOrder.valueOf(it) }.getOrNull()
                 } ?: LanguageOrder.BENGALI_FIRST,
-                languageArrowsVisible = prefs[Keys.LANGUAGE_ARROWS_VISIBLE] ?: true,
                 languageKeyEnabled = prefs[Keys.LANGUAGE_KEY_ENABLED] ?: true,
                 numberRowEnabled = prefs[Keys.NUMBER_ROW_ENABLED] ?: true,
                 showKeyIds = prefs[Keys.SHOW_KEY_IDS] ?: false,
@@ -211,8 +204,6 @@ class SettingsRepository(private val context: Context) {
                 } ?: BracketPairMode.LONG_PRESS_ONLY,
                 typeOverEnabled = prefs[Keys.TYPE_OVER_ENABLED] ?: true,
                 backspacePairDelete = prefs[Keys.BACKSPACE_PAIR_DELETE] ?: true,
-                rememberLastSymbolCategory = rememberCat,
-                lastSymbolCategory = if (rememberCat) savedCategory else SymbolCategory.RECENT,
                 recentSymbolsLimit = (prefs[Keys.RECENT_SYMBOLS_LIMIT] ?: 24).coerceIn(8, 48),
                 recentSymbols = decodeRecentSymbols(prefs[Keys.RECENT_SYMBOLS_JSON]),
                 recentEmojis = decodeStringList(prefs[Keys.RECENT_EMOJIS_JSON]),
@@ -279,6 +270,10 @@ class SettingsRepository(private val context: Context) {
                 KeyboardSettings.MAX_PREVIEW_DURATION_MS
             )
         }
+    }
+
+    suspend fun setSmartPunctuationEnabled(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SMART_PUNCTUATION_ENABLED] = enabled }
     }
 
     // Voice Typing
@@ -420,10 +415,6 @@ class SettingsRepository(private val context: Context) {
         context.probhatSettingsDataStore.edit { it[Keys.AVAILABLE_LANGUAGE_ORDER] = order.name }
     }
 
-    suspend fun setLanguageArrowsVisible(visible: Boolean) {
-        context.probhatSettingsDataStore.edit { it[Keys.LANGUAGE_ARROWS_VISIBLE] = visible }
-    }
-
     suspend fun setLanguageKeyEnabled(enabled: Boolean) {
         context.probhatSettingsDataStore.edit { it[Keys.LANGUAGE_KEY_ENABLED] = enabled }
     }
@@ -447,14 +438,6 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setBackspacePairDelete(enabled: Boolean) {
         context.probhatSettingsDataStore.edit { it[Keys.BACKSPACE_PAIR_DELETE] = enabled }
-    }
-
-    suspend fun setRememberLastSymbolCategory(enabled: Boolean) {
-        context.probhatSettingsDataStore.edit { it[Keys.REMEMBER_LAST_SYMBOL_CAT] = enabled }
-    }
-
-    suspend fun setLastSymbolCategory(category: SymbolCategory) {
-        context.probhatSettingsDataStore.edit { it[Keys.LAST_SYMBOL_CATEGORY] = category.name }
     }
 
     suspend fun setRecentSymbolsLimit(limit: Int) {
@@ -518,7 +501,7 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.VOICE_RETRY_DELAY_MS)
             prefs.remove(Keys.VOICE_PARTIAL_RESULTS)
             prefs.remove(Keys.VOICE_INPUT_FEEDBACK)
-            prefs.remove(Keys.LANGUAGE_ARROWS_VISIBLE)
+            prefs.remove(Keys.SMART_PUNCTUATION_ENABLED)
             prefs.remove(Keys.AVAILABLE_LANGUAGE_ORDER)
             prefs.remove(Keys.DEVELOPER_DIAGNOSTIC_MODE)
         }

@@ -45,6 +45,7 @@
     <string name="setting_preview_bubble">Key Press Preview Bubble</string>
     <string name="setting_preview_duration">Preview Bubble Display Duration: %1$d ms</string>
     <string name="setting_preview_duration_hint">Milliseconds (50 – 800)</string>
+    <string name="setting_smart_punctuation">Smart Punctuation (বিরাম চিহ্ন শব্দের শেষে ঘেষে বসবে)</string>
 
     <string name="setting_voice_enabled">Voice Typing Enabled</string>
     <string name="setting_voice_continuous_note">Continuous Listening: Always Enabled (বন্ধ করতে Mic বা Stop চাপুন)</string>
@@ -85,7 +86,6 @@
     <string name="setting_lang_order">Available Language Order</string>
     <string name="lang_order_bn_first">বাংলা → English</string>
     <string name="lang_order_en_first">English → বাংলা</string>
-    <string name="setting_lang_arrows">Language Switch Arrows on Spacebar (← SPACE →)</string>
     <string name="setting_language_key">Show Language Key on Keyboard</string>
     <string name="setting_number_row">Show Number Row</string>
     <string name="setting_show_key_ids">Show Key IDs</string>
@@ -96,7 +96,6 @@
     <string name="pair_auto">Auto Pair</string>
     <string name="setting_type_over">Type-over Closing Bracket</string>
     <string name="setting_bs_pair">Backspace Empty Pair Delete</string>
-    <string name="setting_remember_category">Remember Last Symbol Category</string>
     <string name="setting_recent_sym_limit">Recent Symbols Limit: %1$d</string>
 
     <string name="setting_clip_limit">Clipboard History Limit: %1$d</string>

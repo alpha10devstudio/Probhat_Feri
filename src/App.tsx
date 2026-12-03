@@ -161,19 +161,19 @@ export default function App() {
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Main Toolbar (6 options):</strong> Settings, Theme Toggle, Continuous Voice Mic, Clipboard, Emoji, and Reset-to-Keyboard on the far right.
+                    <strong>Main Toolbar (6 options):</strong> Settings, Theme Toggle, Emoji, Continuous Voice Mic, Clipboard, and Reset-to-Keyboard on the far right.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Typography &amp; Adaptive Icon:</strong> Per-script font routing (Inter, Noto Sans Bengali, Noto Sans Symbols 2) + key preview bubble, volume cursor navigation, and English selection case cycling.
+                    <strong>Typography &amp; Adaptive Icon:</strong> Per-script font routing (Inter, Noto Sans Bengali, Noto Sans Symbols 2) + distinct Number/Bottom key colors, key preview bubble, volume cursor navigation, and English selection case cycling.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Spacebar Arrows &amp; 10-Kar Vowel System:</strong> ← SPACE → language switch arrows and ্ + kar independent vowel composition across all 10 vowels.
+                    <strong>Smart Punctuation &amp; Symbol Default:</strong> Punctuation attaches directly after the last word (ignoring trailing spaces), ?১২৩ always opens General symbols, and ্ + kar composes all 10 Bengali vowels.
                   </span>
                 </li>
               </ul>

@@ -238,6 +238,14 @@
                     android:textColor="@color/app_text_primary" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSmartPunctuation"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="@string/setting_smart_punctuation"
+                    android:textColor="@color/app_text_primary" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchPreviewBubble"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -909,14 +917,6 @@
                 </RadioGroup>
 
                 <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchLanguageArrows"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/setting_lang_arrows"
-                    android:textColor="@color/app_text_primary" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchLanguageKey"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -1018,14 +1018,6 @@
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
                     android:text="@string/setting_bs_pair"
-                    android:textColor="@color/app_text_primary" />
-
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/switchRememberCategory"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="4dp"
-                    android:text="@string/setting_remember_category"
                     android:textColor="@color/app_text_primary" />
 
                 <TextView

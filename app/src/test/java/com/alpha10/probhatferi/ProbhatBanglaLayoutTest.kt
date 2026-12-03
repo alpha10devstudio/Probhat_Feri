@@ -147,4 +147,16 @@ class ProbhatBanglaLayoutTest {
         assertTrue(en.isNotEmpty() && en.size <= 3)
         assertTrue(en.contains("keyboard"))
     }
+
+    @Test
+    fun smartPunctuationStripsTrailingSpacesSafely() {
+        assertEquals(1, InputConnectionHelper.computeTrailingSpaceStripCount("আমি ", "।"))
+        assertEquals(2, InputConnectionHelper.computeTrailingSpaceStripCount("বাংলা  ", ","))
+        assertEquals(1, InputConnectionHelper.computeTrailingSpaceStripCount("hello ", "."))
+        assertEquals(1, InputConnectionHelper.computeTrailingSpaceStripCount("hello ", "?"))
+        assertEquals(0, InputConnectionHelper.computeTrailingSpaceStripCount("hello", "."))
+        assertEquals(0, InputConnectionHelper.computeTrailingSpaceStripCount("   ", "."))
+        assertEquals(0, InputConnectionHelper.computeTrailingSpaceStripCount("line1\n  ", "!"))
+        assertEquals(0, InputConnectionHelper.computeTrailingSpaceStripCount("আমি ", "ক"))
+    }
 }

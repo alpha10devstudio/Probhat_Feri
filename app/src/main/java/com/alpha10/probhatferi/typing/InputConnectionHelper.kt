@@ -87,8 +87,52 @@ class InputConnectionHelper {
         }.getOrDefault(false)
     }
 
-    fun commitBengaliText(ic: InputConnection?, text: String): Boolean {
+    fun commitSmartPunctuation(
+        ic: InputConnection?,
+        text: String,
+        settings: KeyboardSettings,
+        profile: EditorProfile
+    ): Boolean {
         if (ic == null || text.isEmpty()) return false
+        if (!settings.smartPunctuationEnabled || profile.isSensitive || text !in PUNCTUATION_ATTACH_SET) {
+            return commitText(ic, text)
+        }
+        return runCatching {
+            val selected = ic.getSelectedText(0)
+            if (!selected.isNullOrEmpty()) {
+                return@runCatching ic.commitText(text, 1)
+            }
+            val before = ic.getTextBeforeCursor(64, 0)
+            val stripCount = computeTrailingSpaceStripCount(before, text)
+            if (stripCount > 0) {
+                ic.beginBatchEdit()
+                val deleted = ic.deleteSurroundingText(stripCount, 0)
+                val committed = if (deleted) {
+                    ic.commitText(text, 1)
+                } else {
+                    ic.commitText(text, 1)
+                }
+                ic.endBatchEdit()
+                committed
+            } else {
+                ic.commitText(text, 1)
+            }
+        }.getOrElse {
+            runCatching { ic.endBatchEdit() }
+            commitText(ic, text)
+        }
+    }
+
+    fun commitBengaliText(
+        ic: InputConnection?,
+        text: String,
+        settings: KeyboardSettings = KeyboardSettings(),
+        profile: EditorProfile = EditorProfile()
+    ): Boolean {
+        if (ic == null || text.isEmpty()) return false
+        if (settings.smartPunctuationEnabled && !profile.isSensitive && text in PUNCTUATION_ATTACH_SET) {
+            return commitSmartPunctuation(ic, text, settings, profile)
+        }
         return runCatching {
             val before = ic.getTextBeforeCursor(8, 0)
             val composed = UnicodeComposer.composeBengaliInput(before, text)
@@ -119,7 +163,7 @@ class InputConnectionHelper {
     ): Boolean {
         if (ic == null || symbol.isEmpty()) return false
         if (settings.bracketPairMode != BracketPairMode.AUTO_PAIR || profile.isSensitive) {
-            return commitText(ic, symbol)
+            return commitSmartPunctuation(ic, symbol, settings, profile)
         }
 
         return runCatching {
@@ -148,9 +192,9 @@ class InputConnectionHelper {
                 return@runCatching commitPair(ic, symbol, close, profile.isSensitive)
             }
 
-            commitText(ic, symbol)
+            commitSmartPunctuation(ic, symbol, settings, profile)
         }.getOrElse {
-            commitText(ic, symbol)
+            commitSmartPunctuation(ic, symbol, settings, profile)
         }
     }
 
@@ -399,6 +443,23 @@ class InputConnectionHelper {
     }
 
     companion object {
+        val PUNCTUATION_ATTACH_SET: Set<String> = setOf(
+            "।" , "॥", ".", ",", "?", "!", ";", ":", "…"
+        )
+
+        fun computeTrailingSpaceStripCount(before: CharSequence?, textToCommit: String): Int {
+            if (before.isNullOrEmpty() || textToCommit !in PUNCTUATION_ATTACH_SET) return 0
+            var count = 0
+            var idx = before.length - 1
+            while (idx >= 0 && (before[idx] == ' ' || before[idx] == '\u00A0')) {
+                count++
+                idx--
+            }
+            if (count == 0 || idx < 0) return 0
+            val prevChar = before[idx]
+            return if (prevChar == '\n' || prevChar == '\r') 0 else count
+        }
+
         fun isEligibleEnglishSelection(text: String): Boolean {
             if (text.isEmpty()) return false
             var hasAsciiLetter = false

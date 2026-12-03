@@ -14,6 +14,7 @@ data class KeyboardSettings(
     val englishSelectionCaseConversionEnabled: Boolean = true,
     val previewBubbleEnabled: Boolean = true,
     val previewBubbleDurationMs: Int = DEFAULT_PREVIEW_DURATION_MS,
+    val smartPunctuationEnabled: Boolean = true,
 
     // Voice Typing (Continuous Listening is always active while Mic session is ON)
     val voiceTypingEnabled: Boolean = true,
@@ -44,7 +45,6 @@ data class KeyboardSettings(
     // Language
     val defaultLanguage: KeyboardLanguage = KeyboardLanguage.BENGALI,
     val availableLanguageOrder: LanguageOrder = LanguageOrder.BENGALI_FIRST,
-    val languageArrowsVisible: Boolean = true,
     val languageKeyEnabled: Boolean = true,
     val numberRowEnabled: Boolean = true,
     val showKeyIds: Boolean = false,
@@ -53,8 +53,6 @@ data class KeyboardSettings(
     val bracketPairMode: BracketPairMode = BracketPairMode.LONG_PRESS_ONLY,
     val typeOverEnabled: Boolean = true,
     val backspacePairDelete: Boolean = true,
-    val rememberLastSymbolCategory: Boolean = true,
-    val lastSymbolCategory: SymbolCategory = SymbolCategory.RECENT,
     val recentSymbolsLimit: Int = 24,
     val recentSymbols: List<ExtraSymbolItem> = emptyList(),
     val recentEmojis: List<String> = emptyList(),

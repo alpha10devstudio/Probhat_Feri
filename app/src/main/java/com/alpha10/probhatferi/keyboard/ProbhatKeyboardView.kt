@@ -43,7 +43,7 @@ import kotlin.math.abs
 /**
  * Three-section fixed-height PROBHAT FERI keyboard view:
  *  1. Context Row (Suggestions in Normal mode; 8 Category Tabs in Symbol mode; Voice banner when Mic active)
- *  2. Main Toolbar (Settings, Theme Toggle, Mic, Clipboard, Emoji, and Reset-to-Keyboard at far right)
+ *  2. Main Toolbar (Settings, Theme Toggle, Emoji, Mic, Clipboard, and Reset-to-Keyboard at far right)
  *  3. Keyboard Display Area (Fixed height shared across Normal, Symbol, Clipboard, Emoji, Editing)
  */
 class ProbhatKeyboardView @JvmOverloads constructor(
@@ -65,7 +65,6 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         fun onToggleVoiceTyping()
         fun onCancelVoiceTyping()
         fun onSuggestionSelected(word: String)
-        fun onSymbolCategorySelected(category: SymbolCategory)
         fun onExtraSymbolSelected(item: ExtraSymbolItem)
         fun onEmojiSelected(emoji: String)
         fun onEditingAction(action: EditingAction)
@@ -78,7 +77,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private data class ThemeColors(
         val kbBg: Int,
         val keyBg: Int,
+        val numberKeyBg: Int,
         val specialBg: Int,
+        val enterBg: Int,
         val panelBg: Int,
         val text: Int,
         val muted: Int,
@@ -91,7 +92,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var language: KeyboardLanguage = KeyboardLanguage.BENGALI
     private var shiftState: ShiftState = ShiftState.OFF
     private var displayMode: DisplayPanelMode = DisplayPanelMode.NORMAL
-    private var activeSymbolCategory: SymbolCategory = SymbolCategory.RECENT
+    private var activeSymbolCategory: SymbolCategory = SymbolCategory.GENERAL
     private var activeEmojiCategoryIndex: Int = 1 // Smileys by default
     private var isSystemDark: Boolean = true
     private var isSensitiveField: Boolean = false
@@ -107,6 +108,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     private var previewPopup: PopupWindow? = null
     private var previewTextView: TextView? = null
+    private var previewBgDrawable: GradientDrawable? = null
+    private var previewBgColorCached: Int = 0
+    private var previewStrokeColorCached: Int = 0
     private var previewShownAtMs: Long = 0L
     private val dismissPreviewRunnable = Runnable { dismissPreviewBubble() }
 
@@ -148,23 +152,37 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     fun updateSettings(newSettings: KeyboardSettings, systemDark: Boolean) {
-        val prevDefaultLang = settings.defaultLanguage
-        val prevRememberCat = settings.rememberLastSymbolCategory
+        val oldSettings = settings
+        val prevSystemDark = isSystemDark
         settings = newSettings
         isSystemDark = systemDark
-        if (prevDefaultLang != newSettings.defaultLanguage) {
+        if (oldSettings.defaultLanguage != newSettings.defaultLanguage) {
             language = newSettings.defaultLanguage
         }
-        if (newSettings.rememberLastSymbolCategory && !prevRememberCat) {
-            activeSymbolCategory = newSettings.lastSymbolCategory
-        } else if (displayMode != DisplayPanelMode.SYMBOL) {
-            activeSymbolCategory = if (newSettings.rememberLastSymbolCategory) {
-                newSettings.lastSymbolCategory
-            } else {
-                SymbolCategory.RECENT
-            }
+        if (displayMode != DisplayPanelMode.SYMBOL) {
+            activeSymbolCategory = SymbolCategory.GENERAL
         }
-        render()
+
+        val coreChanged = prevSystemDark != systemDark ||
+            oldSettings.copy(recentSymbols = emptyList(), recentEmojis = emptyList()) !=
+            newSettings.copy(recentSymbols = emptyList(), recentEmojis = emptyList())
+
+        if (coreChanged) {
+            render()
+            return
+        }
+
+        if (oldSettings.recentSymbols != newSettings.recentSymbols &&
+            displayMode == DisplayPanelMode.SYMBOL &&
+            activeSymbolCategory == SymbolCategory.RECENT
+        ) {
+            renderDisplayArea(resolveColors())
+        } else if (oldSettings.recentEmojis != newSettings.recentEmojis &&
+            displayMode == DisplayPanelMode.EMOJI &&
+            activeEmojiCategoryIndex == 0
+        ) {
+            renderDisplayArea(resolveColors())
+        }
     }
 
     fun setLanguage(newLanguage: KeyboardLanguage) {
@@ -173,6 +191,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             shiftState = ShiftState.OFF
             if (displayMode == DisplayPanelMode.SYMBOL) {
                 displayMode = DisplayPanelMode.NORMAL
+                activeSymbolCategory = SymbolCategory.GENERAL
             }
             render()
         }
@@ -192,7 +211,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     fun setSuggestions(newSuggestions: List<String>) {
-        suggestions = newSuggestions.take(3)
+        val limited = newSuggestions.take(3)
+        if (suggestions == limited) return
+        suggestions = limited
         if (displayMode != DisplayPanelMode.SYMBOL && !isVoiceListening && voiceStatusMessage == null) {
             renderContextRow(resolveColors())
         }
@@ -214,19 +235,26 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     fun setCapsLockActive(active: Boolean) {
-        shiftState = if (active) ShiftState.CAPS_LOCK else ShiftState.OFF
-        render()
+        val target = if (active) ShiftState.CAPS_LOCK else ShiftState.OFF
+        if (shiftState != target) {
+            shiftState = target
+            renderDisplayArea(resolveColors())
+        }
     }
 
     fun dismissPopups() {
-        activePopup?.dismiss()
+        if (activePopup?.isShowing == true) {
+            activePopup?.dismiss()
+        }
         activePopup = null
         dismissPreviewBubble()
     }
 
     private fun dismissPreviewBubble() {
         handler.removeCallbacks(dismissPreviewRunnable)
-        runCatching { previewPopup?.dismiss() }
+        if (previewPopup?.isShowing == true) {
+            runCatching { previewPopup?.dismiss() }
+        }
     }
 
     private fun isDarkThemeActive(): Boolean {
@@ -240,10 +268,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private fun resolveColors(): ThemeColors {
         return if (isDarkThemeActive()) {
             ThemeColors(
-                kbBg = Color.parseColor("#2A2D31"),
-                keyBg = Color.parseColor("#3D4147"),
-                specialBg = Color.parseColor("#33373C"),
-                panelBg = Color.parseColor("#23262A"),
+                kbBg = Color.parseColor("#1E2125"),
+                keyBg = Color.parseColor("#3E434B"),
+                numberKeyBg = Color.parseColor("#2E343E"),
+                specialBg = Color.parseColor("#262B33"),
+                enterBg = Color.parseColor("#2F7BF5"),
+                panelBg = Color.parseColor("#181A1E"),
                 text = Color.parseColor("#FFFFFF"),
                 muted = Color.parseColor("#9AA3AD"),
                 accent = Color.parseColor("#22C3E6"),
@@ -251,10 +281,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             )
         } else {
             ThemeColors(
-                kbBg = Color.parseColor("#CFD4DA"),
+                kbBg = Color.parseColor("#D3D8E0"),
                 keyBg = Color.parseColor("#FFFFFF"),
-                specialBg = Color.parseColor("#E3E7EB"),
-                panelBg = Color.parseColor("#DDE1E6"),
+                numberKeyBg = Color.parseColor("#E5EBF3"),
+                specialBg = Color.parseColor("#B6C0CD"),
+                enterBg = Color.parseColor("#2F7BF5"),
+                panelBg = Color.parseColor("#E3E7EE"),
                 text = Color.parseColor("#111316"),
                 muted = Color.parseColor("#56606B"),
                 accent = Color.parseColor("#0A8AA8"),
@@ -463,10 +495,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 )
                 setOnClickListener {
                     performKeyFeedback(this)
-                    activeSymbolCategory = category
-                    shiftState = ShiftState.OFF
-                    listener?.onSymbolCategorySelected(category)
-                    render()
+                    if (activeSymbolCategory != category) {
+                        activeSymbolCategory = category
+                        shiftState = ShiftState.OFF
+                        renderContextRow(colors)
+                        renderDisplayArea(colors)
+                    }
                 }
             }
             row.addView(
@@ -481,7 +515,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         contextRowContainer.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    // ========== SECTION 2: MAIN TOOLBAR (SETTINGS, THEME, MIC, CLIPBOARD, EMOJI, RESET-TO-KEYBOARD) ==========
+    // ========== SECTION 2: MAIN TOOLBAR (SETTINGS, THEME, EMOJI, MIC, CLIPBOARD, RESET-TO-KEYBOARD) ==========
 
     private fun renderToolbar(colors: ThemeColors) {
         toolbarContainer.removeAllViews()
@@ -506,6 +540,19 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 }
             ),
             Triple(
+                R.drawable.ic_emoji,
+                context.getString(R.string.toolbar_emoji),
+                (displayMode == DisplayPanelMode.EMOJI) to {
+                    displayMode = if (displayMode == DisplayPanelMode.EMOJI) {
+                        DisplayPanelMode.NORMAL
+                    } else {
+                        DisplayPanelMode.EMOJI
+                    }
+                    activeSymbolCategory = SymbolCategory.GENERAL
+                    render()
+                }
+            ),
+            Triple(
                 R.drawable.ic_mic,
                 context.getString(R.string.toolbar_mic),
                 isVoiceListening to { listener?.onToggleVoiceTyping() }
@@ -519,18 +566,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     } else {
                         DisplayPanelMode.CLIPBOARD
                     }
-                    render()
-                }
-            ),
-            Triple(
-                R.drawable.ic_emoji,
-                context.getString(R.string.toolbar_emoji),
-                (displayMode == DisplayPanelMode.EMOJI) to {
-                    displayMode = if (displayMode == DisplayPanelMode.EMOJI) {
-                        DisplayPanelMode.NORMAL
-                    } else {
-                        DisplayPanelMode.EMOJI
-                    }
+                    activeSymbolCategory = SymbolCategory.GENERAL
                     render()
                 }
             ),
@@ -541,6 +577,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 inAlternatePanel to {
                     if (displayMode != DisplayPanelMode.NORMAL || shiftState != ShiftState.OFF) {
                         displayMode = DisplayPanelMode.NORMAL
+                        activeSymbolCategory = SymbolCategory.GENERAL
                         shiftState = ShiftState.OFF
                         dismissPopups()
                         render()
@@ -635,6 +672,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         comboPopupOptions = emptyList(),
                         textSizeOverrideSp = numSizeSp,
                         enablePreviewBubble = true,
+                        bgColorOverride = colors.numberKeyBg,
                         onTap = {
                             listener?.onCommitText(primary)
                             afterCharacterTap()
@@ -756,6 +794,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         comboPopupOptions = emptyList(),
                         textSizeOverrideSp = settings.symbolSizeSp.toFloat(),
                         enablePreviewBubble = true,
+                        bgColorOverride = colors.numberKeyBg,
                         onTap = { listener?.onCommitText(digit) }
                     ),
                     LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
@@ -1131,7 +1170,6 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 label = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English",
                 colors = colors,
                 onTap = { listener?.onCommitText(" ") },
-                onArrowSwitch = { dir -> switchLanguage(dir) },
                 onHorizontalSwipe = {
                     if (settings.spaceSwipeLanguageSwitch) switchLanguage(1)
                 }
@@ -1208,7 +1246,6 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 label = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English",
                 colors = colors,
                 onTap = { listener?.onCommitText(" ") },
-                onArrowSwitch = { dir -> switchLanguage(dir) },
                 onHorizontalSwipe = {
                     if (settings.spaceSwipeLanguageSwitch) switchLanguage(1)
                 }
@@ -1222,10 +1259,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         bottomBar.addView(
             buildIconKey(
                 iconRes = R.drawable.ic_enter,
-                iconTint = colors.text,
-                bgColor = colors.specialBg,
+                iconTint = Color.WHITE,
+                bgColor = colors.enterBg,
                 colors = colors,
                 contentDescription = "Enter",
+                isEnterSound = true,
                 onTap = { listener?.onEnter() }
             ),
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f)
@@ -1314,12 +1352,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         displayMode = DisplayPanelMode.NORMAL
                     } else {
                         displayMode = DisplayPanelMode.SYMBOL
-                        activeSymbolCategory = if (settings.rememberLastSymbolCategory) {
-                            settings.lastSymbolCategory
-                        } else {
-                            SymbolCategory.RECENT
-                        }
                     }
+                    activeSymbolCategory = SymbolCategory.GENERAL
                     shiftState = ShiftState.OFF
                     render()
                 }
@@ -1363,7 +1397,6 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 label = spaceLabel,
                 colors = colors,
                 onTap = { listener?.onCommitText(" ") },
-                onArrowSwitch = { dir -> switchLanguage(dir) },
                 onHorizontalSwipe = {
                     if (settings.spaceSwipeLanguageSwitch) {
                         switchLanguage(1)
@@ -1395,8 +1428,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         bottomRow.addView(
             buildIconKey(
                 iconRes = R.drawable.ic_enter,
-                iconTint = colors.text,
-                bgColor = colors.specialBg,
+                iconTint = Color.WHITE,
+                bgColor = colors.enterBg,
                 colors = colors,
                 contentDescription = "Enter",
                 isEnterSound = true,
@@ -1436,9 +1469,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         comboPopupOptions: List<LongPressOption>,
         textSizeOverrideSp: Float? = null,
         enablePreviewBubble: Boolean = true,
+        bgColorOverride: Int? = null,
         onTap: () -> Unit
     ): View {
-        val baseColor = if (isSpecial) colors.specialBg else colors.keyBg
+        val baseColor = bgColorOverride ?: if (isSpecial) colors.specialBg else colors.keyBg
         val padPx = dp(settings.keyPaddingDp)
         val container = FrameLayout(context).apply {
             setPadding(padPx, padPx, padPx, padPx)
@@ -1564,82 +1598,18 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     /**
-     * Spacebar supporting center Space tap, optional left/right Language Switch Arrows,
-     * and horizontal swipe language switching.
+     * Spacebar supporting Space tap and optional horizontal swipe language switching.
      */
     private fun buildSpaceKey(
         label: String,
         colors: ThemeColors,
         onTap: () -> Unit,
-        onArrowSwitch: (direction: Int) -> Unit,
         onHorizontalSwipe: () -> Unit
     ): View {
-        if (!settings.languageArrowsVisible) {
-            return buildPlainSpaceArea(
-                label = label,
-                colors = colors,
-                onTap = onTap,
-                onHorizontalSwipe = onHorizontalSwipe
-            )
-        }
-
-        val container = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            background = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
-        }
-
-        val leftArrow = TextView(context).apply {
-            text = "←"
-            setTextColor(colors.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            gravity = Gravity.CENTER
-            contentDescription = "Previous Language"
-            minimumWidth = dp(34)
-            setOnClickListener {
-                performKeyFeedback(this)
-                onArrowSwitch(-1)
-            }
-        }
-        container.addView(leftArrow, LayoutParams(dp(36), LayoutParams.MATCH_PARENT))
-
-        val centerSpace = buildPlainSpaceArea(
-            label = label,
-            colors = colors,
-            withBackground = false,
-            onTap = onTap,
-            onHorizontalSwipe = onHorizontalSwipe
-        )
-        container.addView(centerSpace, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
-
-        val rightArrow = TextView(context).apply {
-            text = "→"
-            setTextColor(colors.accent)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-            gravity = Gravity.CENTER
-            contentDescription = "Next Language"
-            minimumWidth = dp(34)
-            setOnClickListener {
-                performKeyFeedback(this)
-                onArrowSwitch(1)
-            }
-        }
-        container.addView(rightArrow, LayoutParams(dp(36), LayoutParams.MATCH_PARENT))
-
-        return container
-    }
-
-    private fun buildPlainSpaceArea(
-        label: String,
-        colors: ThemeColors,
-        withBackground: Boolean = true,
-        onTap: () -> Unit,
-        onHorizontalSwipe: () -> Unit
-    ): View {
+        val normalBg = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
+        val pressedBg = roundedDrawable(colors.activeBlue, settings.cornerRadiusDp)
         val container = FrameLayout(context).apply {
-            if (withBackground) {
-                background = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
-            }
+            background = normalBg
         }
         val tv = TextView(context).apply {
             text = label
@@ -1659,10 +1629,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         container.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    dismissPopups()
+                    if (activePopup?.isShowing == true) {
+                        activePopup?.dismiss()
+                        activePopup = null
+                    }
+                    dismissPreviewBubble()
                     downX = event.x
                     swiped = false
-                    v.background = roundedDrawable(colors.activeBlue, settings.cornerRadiusDp)
+                    v.background = pressedBg
                     performKeyFeedback(v, AudioManager.FX_KEYPRESS_SPACEBAR)
                     true
                 }
@@ -1674,22 +1648,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    v.background = if (withBackground) {
-                        roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
-                    } else {
-                        null
-                    }
+                    v.background = normalBg
                     if (!swiped) {
                         onTap()
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
-                    v.background = if (withBackground) {
-                        roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
-                    } else {
-                        null
-                    }
+                    v.background = normalBg
                     true
                 }
                 else -> false
@@ -1713,11 +1679,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         onLongPressAction: (() -> Unit)? = null,
         onTap: () -> Unit
     ) {
+        val normalDrawable = roundedDrawable(normalBg, settings.cornerRadiusDp)
+        val pressedDrawable = roundedDrawable(pressedBg, settings.cornerRadiusDp)
+        view.background = normalDrawable
+
         var longPressFired = false
         var pointerCancelled = false
         var downX = 0f
         var downY = 0f
         val cancelSlop = dp(24)
+        val boundsGrace = dp(6)
 
         val hasComboPopup = comboPopupOptions.isNotEmpty()
         val hasDirectShift = !hasComboPopup && !directShiftChar.isNullOrEmpty() && settings.directShiftLongPressEnabled
@@ -1745,20 +1716,22 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             override fun run() {
                 if (pointerCancelled) return
                 onTap()
-                handler.postDelayed(this, 70L)
+                handler.postDelayed(this, 60L)
             }
         }
 
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
-                    activePopup?.dismiss()
-                    activePopup = null
+                    if (activePopup?.isShowing == true) {
+                        activePopup?.dismiss()
+                        activePopup = null
+                    }
                     longPressFired = false
                     pointerCancelled = false
                     downX = event.x
                     downY = event.y
-                    v.background = roundedDrawable(pressedBg, settings.cornerRadiusDp)
+                    v.background = pressedDrawable
                     val soundType = when {
                         isDeleteSound -> AudioManager.FX_KEYPRESS_DELETE
                         isEnterSound -> AudioManager.FX_KEYPRESS_RETURN
@@ -1772,7 +1745,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
                     if (repeatOnHold) {
                         onTap()
-                        handler.postDelayed(repeatRunnable, 400L)
+                        handler.postDelayed(repeatRunnable, 360L)
                     } else if (canLongPress) {
                         handler.postDelayed(longPressRunnable, settings.longPressDelayMs.toLong())
                     }
@@ -1781,13 +1754,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 MotionEvent.ACTION_MOVE -> {
                     if (!pointerCancelled) {
                         val movedFar = abs(event.x - downX) > cancelSlop || abs(event.y - downY) > cancelSlop
-                        val leftBounds = event.x < 0 || event.x > v.width || event.y < 0 || event.y > v.height
+                        val leftBounds = event.x < -boundsGrace ||
+                            event.x > v.width + boundsGrace ||
+                            event.y < -boundsGrace ||
+                            event.y > v.height + boundsGrace
                         if (movedFar || leftBounds) {
                             pointerCancelled = true
                             handler.removeCallbacks(longPressRunnable)
                             handler.removeCallbacks(repeatRunnable)
                             dismissPreviewBubble()
-                            v.background = roundedDrawable(normalBg, settings.cornerRadiusDp)
+                            v.background = normalDrawable
                         }
                     }
                     true
@@ -1795,7 +1771,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 MotionEvent.ACTION_UP -> {
                     handler.removeCallbacks(longPressRunnable)
                     handler.removeCallbacks(repeatRunnable)
-                    v.background = roundedDrawable(normalBg, settings.cornerRadiusDp)
+                    v.background = normalDrawable
                     schedulePreviewDismiss()
                     if (!repeatOnHold && !longPressFired && !pointerCancelled) {
                         onTap()
@@ -1807,7 +1783,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     handler.removeCallbacks(longPressRunnable)
                     handler.removeCallbacks(repeatRunnable)
                     dismissPreviewBubble()
-                    v.background = roundedDrawable(normalBg, settings.cornerRadiusDp)
+                    v.background = normalDrawable
                     true
                 }
                 else -> false
@@ -1834,11 +1810,19 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.previewBubbleTextSizeSp.toFloat())
         tv.typeface = fontManager.resolveTypeface(label, role, settings.keyFontWeight.weight)
         tv.setPadding(dp(12), dp(6), dp(12), dp(6))
-        tv.background = GradientDrawable().apply {
-            setColor(colors.specialBg)
-            cornerRadius = dp(12).toFloat()
-            setStroke(dp(1), colors.accent)
+        if (previewBgDrawable == null ||
+            previewBgColorCached != colors.specialBg ||
+            previewStrokeColorCached != colors.accent
+        ) {
+            previewBgColorCached = colors.specialBg
+            previewStrokeColorCached = colors.accent
+            previewBgDrawable = GradientDrawable().apply {
+                setColor(colors.specialBg)
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), colors.accent)
+            }
         }
+        tv.background = previewBgDrawable
 
         val bubbleWidth = maxOf(anchor.width + dp(14), dp(48))
         val bubbleHeight = maxOf(anchor.height + dp(14), dp(52))
@@ -2003,13 +1987,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 ShiftState.CAPS_LOCK -> ShiftState.OFF
             }
         }
-        render()
+        renderDisplayArea(resolveColors())
     }
 
     private fun afterCharacterTap() {
         if (settings.autoShiftReset && shiftState == ShiftState.ON && displayMode == DisplayPanelMode.NORMAL) {
             shiftState = ShiftState.OFF
-            render()
+            renderDisplayArea(resolveColors())
         }
     }
 

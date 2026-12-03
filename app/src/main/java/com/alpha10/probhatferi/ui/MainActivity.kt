@@ -208,6 +208,11 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        binding.switchSmartPunctuation.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setSmartPunctuationEnabled(checked) }
+            }
+        }
         binding.switchPreviewBubble.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) {
                 lifecycleScope.launch { settingsRepository.setPreviewBubbleEnabled(checked) }
@@ -460,11 +465,6 @@ class MainActivity : AppCompatActivity() {
             }
             lifecycleScope.launch { settingsRepository.setAvailableLanguageOrder(order) }
         }
-        binding.switchLanguageArrows.setOnCheckedChangeListener { _, checked ->
-            if (!isBindingSettings) {
-                lifecycleScope.launch { settingsRepository.setLanguageArrowsVisible(checked) }
-            }
-        }
         binding.switchLanguageKey.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) {
                 lifecycleScope.launch { settingsRepository.setLanguageKeyEnabled(checked) }
@@ -499,11 +499,6 @@ class MainActivity : AppCompatActivity() {
         binding.switchBsPair.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) {
                 lifecycleScope.launch { settingsRepository.setBackspacePairDelete(checked) }
-            }
-        }
-        binding.switchRememberCategory.setOnCheckedChangeListener { _, checked ->
-            if (!isBindingSettings) {
-                lifecycleScope.launch { settingsRepository.setRememberLastSymbolCategory(checked) }
             }
         }
         binding.sliderRecentSymbolsLimit.addOnChangeListener { _, value, fromUser ->
@@ -668,6 +663,7 @@ class MainActivity : AppCompatActivity() {
                     binding.switchSpaceSwipeLang.isChecked = s.spaceSwipeLanguageSwitch
                     binding.switchVolumeCursor.isChecked = s.volumeCursorControlEnabled
                     binding.switchEnglishCaseConvert.isChecked = s.englishSelectionCaseConversionEnabled
+                    binding.switchSmartPunctuation.isChecked = s.smartPunctuationEnabled
                     binding.switchPreviewBubble.isChecked = s.previewBubbleEnabled
                     val durSnapped = ((s.previewBubbleDurationMs / 10f).roundToInt() * 10)
                         .coerceIn(50, 800)
@@ -769,7 +765,6 @@ class MainActivity : AppCompatActivity() {
                         LanguageOrder.BENGALI_FIRST -> binding.rgLanguageOrder.check(R.id.rbOrderBnFirst)
                         LanguageOrder.ENGLISH_FIRST -> binding.rgLanguageOrder.check(R.id.rbOrderEnFirst)
                     }
-                    binding.switchLanguageArrows.isChecked = s.languageArrowsVisible
                     binding.switchLanguageKey.isChecked = s.languageKeyEnabled
                     binding.switchNumberRow.isChecked = s.numberRowEnabled
                     binding.switchShowKeyIds.isChecked = s.showKeyIds
@@ -782,7 +777,6 @@ class MainActivity : AppCompatActivity() {
                     }
                     binding.switchTypeOver.isChecked = s.typeOverEnabled
                     binding.switchBsPair.isChecked = s.backspacePairDelete
-                    binding.switchRememberCategory.isChecked = s.rememberLastSymbolCategory
                     binding.sliderRecentSymbolsLimit.value = s.recentSymbolsLimit.toFloat()
                     binding.tvRecentSymbolsLimit.text = getString(R.string.setting_recent_sym_limit, s.recentSymbolsLimit)
 
