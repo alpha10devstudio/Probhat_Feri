@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">প্রভাত ফেরী — PROBHAT FERI</string>
+    <string name="ime_service_label">প্রভাত ফেরী (PROBHAT FERI)</string>
+    <string name="subtype_bengali">বাংলা (Bijoy 52)</string>
+    <string name="subtype_english">English (QWERTY)</string>
+
+    <string name="main_title">প্রভাত ফেরী</string>
+    <string name="main_subtitle">PROBHAT FERI · Bengali Android Keyboard</string>
+    <string name="status_enabled">কিবোর্ড সক্রিয় (Enabled)</string>
+    <string name="status_disabled">কিবোর্ড এখনও সক্রিয় নয়</string>
+    <string name="status_selected">ডিফল্ট কিবোর্ড হিসেবে নির্বাচিত</string>
+    <string name="status_not_selected">ডিফল্ট কিবোর্ড হিসেবে নির্বাচন করুন</string>
+
+    <string name="btn_enable_ime">১. Android Settings-এ সক্রিয় করুন</string>
+    <string name="btn_select_ime">২. Default Keyboard নির্বাচন করুন</string>
+    <string name="test_box_label">লাইভ টাইপিং পরীক্ষা (Phase 1 Test Box)</string>
+    <string name="test_box_hint">এখানে ট্যাপ করে প্রভাত ফেরী কিবোর্ড দিয়ে বাংলা ও English টাইপ করুন…</string>
+
+    <string name="section_quick_settings">প্রাথমিক সেটিংস (Saved in DataStore)</string>
+    <string name="setting_theme_label">কিবোর্ড থিম</string>
+    <string name="setting_theme_dark">Dark</string>
+    <string name="setting_theme_light">Light</string>
+    <string name="setting_theme_system">System</string>
+    <string name="setting_long_press_enable">Long Press পপআপ চালু</string>
+    <string name="setting_long_press_delay">Long Press Delay: %1$d ms</string>
+    <string name="setting_number_row">Number Row দেখান</string>
+    <string name="setting_haptic">Haptic Feedback (কম্পন)</string>
+
+    <string name="phase1_notice_title">Phase 1 Foundation &amp; Mapping Verification</string>
+    <string name="phase1_notice_body">এই সংস্করণে Native InputMethodService, Bijoy 52 ভিত্তি, Approved Symbol Layout (10/9/7), এবং DataStore Persistence যুক্ত হয়েছে। যেসব ম্যাপিং যাচাইয়ের অপেক্ষায় (v=false): Q (ং), W (য়), P (ড়/ঢ়), F (অ), X (ও/ৗ)।</string>
+
+    <string name="toolbar_edit">Edit</string>
+    <string name="toolbar_emoji">Emoji</string>
+    <string name="toolbar_symbols">Symbols</string>
+    <string name="toolbar_clipboard">Clipboard</string>
+    <string name="toolbar_settings">Settings</string>
+    <string name="toolbar_language">Language</string>
+    <string name="toolbar_theme">Theme</string>
+    <string name="toolbar_more">More</string>
+    <string name="phase_stub_notice">এই ট্যাব প্যানেলটি পরবর্তী Phase-এ যুক্ত হবে</string>
+</resources>

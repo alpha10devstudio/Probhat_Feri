@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="app_bg">#1C1E21</color>
+    <color name="app_surface">#2A2D31</color>
+    <color name="app_text_primary">#FFFFFF</color>
+    <color name="app_text_secondary">#9AA3AD</color>
+    <color name="accent_cyan">#22C3E6</color>
+    <color name="accent_blue">#2F7BF5</color>
+    <color name="status_ok">#4ADE80</color>
+    <color name="status_warn">#FBBF24</color>
+</resources>
