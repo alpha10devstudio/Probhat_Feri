@@ -2,11 +2,11 @@
 <resources>
     <string name="app_name">প্রভাত ফেরী — PROBHAT FERI</string>
     <string name="ime_service_label">প্রভাত ফেরী (PROBHAT FERI)</string>
-    <string name="subtype_bengali">বাংলা (Bijoy 52)</string>
-    <string name="subtype_english">English (QWERTY)</string>
+    <string name="subtype_bengali">বাংলা (প্রভাত ফেরী)</string>
+    <string name="subtype_english">English (প্রভাত ফেরী)</string>
 
     <string name="main_title">প্রভাত ফেরী</string>
-    <string name="main_subtitle">PROBHAT FERI · Bengali Android Keyboard</string>
+    <string name="main_subtitle">PROBHAT FERI · Independent Bengali &amp; English Keyboard</string>
     <string name="status_enabled">কিবোর্ড সক্রিয় (Enabled)</string>
     <string name="status_disabled">কিবোর্ড এখনও সক্রিয় নয়</string>
     <string name="status_selected">ডিফল্ট কিবোর্ড হিসেবে নির্বাচিত</string>
@@ -14,29 +14,79 @@
 
     <string name="btn_enable_ime">১. Android Settings-এ সক্রিয় করুন</string>
     <string name="btn_select_ime">২. Default Keyboard নির্বাচন করুন</string>
-    <string name="test_box_label">লাইভ টাইপিং পরীক্ষা (Phase 1 Test Box)</string>
+    <string name="test_box_label">লাইভ টাইপিং পরীক্ষা</string>
     <string name="test_box_hint">এখানে ট্যাপ করে প্রভাত ফেরী কিবোর্ড দিয়ে বাংলা ও English টাইপ করুন…</string>
 
-    <string name="section_quick_settings">প্রাথমিক সেটিংস (Saved in DataStore)</string>
-    <string name="setting_theme_label">কিবোর্ড থিম</string>
+    <string name="section_typing_gestures">Typing &amp; Gestures</string>
+    <string name="section_appearance">Appearance</string>
+    <string name="section_language">Language</string>
+    <string name="section_symbols_pairing">Symbols, Emoji &amp; Pairing</string>
+    <string name="section_clipboard">Clipboard</string>
+
+    <string name="setting_theme_label">Keyboard Theme</string>
     <string name="setting_theme_dark">Dark</string>
     <string name="setting_theme_light">Light</string>
     <string name="setting_theme_system">System</string>
-    <string name="setting_long_press_enable">Long Press পপআপ চালু</string>
-    <string name="setting_long_press_delay">Long Press Delay: %1$d ms</string>
-    <string name="setting_number_row">Number Row দেখান</string>
-    <string name="setting_haptic">Haptic Feedback (কম্পন)</string>
 
-    <string name="phase1_notice_title">Phase 1 Foundation &amp; Mapping Verification</string>
-    <string name="phase1_notice_body">এই সংস্করণে Native InputMethodService, Bijoy 52 ভিত্তি, Approved Symbol Layout (10/9/7), এবং DataStore Persistence যুক্ত হয়েছে। যেসব ম্যাপিং যাচাইয়ের অপেক্ষায় (v=false): Q (ং), W (য়), P (ড়/ঢ়), F (অ), X (ও/ৗ)।</string>
+    <string name="setting_direct_shift_lp">Direct Shift Long Press (হোল্ড করলে সরাসরি Shift অক্ষর)</string>
+    <string name="setting_dev_combos">Developer Combo Popups (Symbol মোডে প্রোগ্রামিং কম্বো)</string>
+    <string name="setting_long_press_delay">Long Press Duration: %1$.2f s</string>
+    <string name="setting_long_press_hint">Seconds (0.15 – 1.00)</string>
+    <string name="btn_reset_duration">Default (0.38s)</string>
+    <string name="setting_space_swipe_lang">Space Swipe Language Switch</string>
+    <string name="setting_haptic">Haptic Feedback</string>
+    <string name="setting_sound">Keypress Sound</string>
+    <string name="setting_auto_shift_reset">Auto Shift Reset</string>
+    <string name="setting_caps_lock">Caps Lock Support</string>
 
-    <string name="toolbar_edit">Edit</string>
-    <string name="toolbar_emoji">Emoji</string>
-    <string name="toolbar_symbols">Symbols</string>
-    <string name="toolbar_clipboard">Clipboard</string>
+    <string name="setting_keyboard_height">Keyboard Display Height: %1$d dp</string>
+    <string name="setting_key_height">Key Height: %1$d dp</string>
+    <string name="setting_key_spacing">Key Spacing: %1$d dp</string>
+    <string name="setting_key_padding">Key Padding: %1$d dp</string>
+    <string name="setting_corner_radius">Key Corner Radius: %1$d dp</string>
+    <string name="setting_font_size">Font Size: %1$d sp</string>
+    <string name="setting_symbol_size">Symbol Size: %1$d sp</string>
+    <string name="setting_toolbar_height">Toolbar Height: %1$d dp</string>
+    <string name="setting_context_height">Context Row Height: %1$d dp</string>
+
+    <string name="setting_default_lang">Default Language</string>
+    <string name="setting_lang_bn">বাংলা</string>
+    <string name="setting_lang_en">English</string>
+    <string name="setting_language_key">Show Language Key on Keyboard</string>
+    <string name="setting_number_row">Show Number Row</string>
+    <string name="setting_show_key_ids">Show Key IDs</string>
+
+    <string name="setting_bracket_pair_mode">Bracket Pairing Mode</string>
+    <string name="pair_off">Off</string>
+    <string name="pair_long">Long Press Only</string>
+    <string name="pair_auto">Auto Pair</string>
+    <string name="setting_type_over">Type-over Closing Bracket</string>
+    <string name="setting_bs_pair">Backspace Empty Pair Delete</string>
+    <string name="setting_remember_category">Remember Last Symbol Category</string>
+    <string name="setting_recent_sym_limit">Recent Symbols Limit: %1$d</string>
+
+    <string name="setting_clip_limit">Clipboard History Limit: %1$d</string>
+    <string name="setting_clip_autodelete">Auto-delete Unpinned Clips</string>
+    <string name="clip_autodelete_never">Never</string>
+    <string name="clip_autodelete_1h">After 1 hour</string>
+    <string name="clip_autodelete_24h">After 24 hours</string>
+    <string name="clip_autodelete_7d">After 7 days</string>
+
+    <string name="btn_reset_all_settings">Reset All Settings to Default</string>
+    <string name="msg_settings_reset">সকল সেটিংস ডিফল্ট অবস্থায় রিসেট করা হয়েছে</string>
+    <string name="msg_mic_permission_needed">ভয়েস টাইপিংয়ের জন্য মাইক্রোফোন অনুমতি প্রয়োজন</string>
+    <string name="msg_mic_listening">শুনছি… কথা বলুন (%1$s)</string>
+    <string name="msg_mic_unavailable">এই ডিভাইসে Speech Recognition সার্ভিস পাওয়া যায়নি</string>
+
     <string name="toolbar_settings">Settings</string>
-    <string name="toolbar_language">Language</string>
     <string name="toolbar_theme">Theme</string>
-    <string name="toolbar_more">More</string>
-    <string name="phase_stub_notice">এই ট্যাব প্যানেলটি পরবর্তী Phase-এ যুক্ত হবে</string>
+    <string name="toolbar_mic">Voice Typing</string>
+    <string name="toolbar_clipboard">Clipboard</string>
+    <string name="toolbar_emoji">Emoji</string>
+    <string name="toolbar_edit">Editing Tools</string>
+
+    <string name="clipboard_empty">ক্লিপবোর্ড ইতিহাস খালি। টেক্সট কপি করলে এখানে জমা হবে।</string>
+    <string name="clipboard_sensitive_hidden">নিরাপত্তার কারণে পাসওয়ার্ড ফিল্ডে ক্লিপবোর্ড প্রদর্শিত হচ্ছে না।</string>
+    <string name="recent_symbols_empty">এখনও কোনো চিহ্ন ব্যবহার করা হয়নি। অন্য ক্যাটাগরি থেকে চিহ্ন টাইপ করুন।</string>
+    <string name="recent_emojis_empty">এখনও কোনো ইমোজি ব্যবহার করা হয়নি।</string>
 </resources>

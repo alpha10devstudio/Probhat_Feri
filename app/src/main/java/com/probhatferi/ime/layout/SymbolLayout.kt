@@ -3,12 +3,24 @@ package com.probhatferi.ime.layout
 import com.probhatferi.ime.data.ExtraSymbolGroup
 import com.probhatferi.ime.data.ExtraSymbolItem
 import com.probhatferi.ime.data.LongPressOption
+import com.probhatferi.ime.data.SymbolCategory
 
 /**
- * Approved Symbol Keyboard Layout (Section 9, 11, 12, 14 of Master Specification).
- * Normal & Shift layers strictly preserve the 10 / 9 / 7 key grid and alignment.
+ * Approved PROBHAT FERI Symbol Layout (10 / 9 / 7), Developer Combo Popups,
+ * and 8 Symbol Categories: Recent, General, বাংলা, লেখা, Math, Greek, Arrows, Currency.
  */
 object SymbolLayout {
+
+    val CATEGORY_ORDER: List<SymbolCategory> = listOf(
+        SymbolCategory.RECENT,
+        SymbolCategory.GENERAL,
+        SymbolCategory.BANGLA,
+        SymbolCategory.LEKHA,
+        SymbolCategory.MATH,
+        SymbolCategory.GREEK,
+        SymbolCategory.ARROWS,
+        SymbolCategory.CURRENCY
+    )
 
     val NORMAL_ROWS: List<List<String>> = listOf(
         listOf("@", "#", "৳", "$", "%", "&", "*", "-", "+", "="),
@@ -147,8 +159,8 @@ object SymbolLayout {
 
     val EXTRA_SYMBOL_GROUPS: List<ExtraSymbolGroup> = listOf(
         ExtraSymbolGroup(
-            id = "bangla",
-            title = "বাংলা",
+            category = SymbolCategory.BANGLA,
+            title = SymbolCategory.BANGLA.title,
             items = listOf(
                 ExtraSymbolItem("ZWNJ", "\u200C"),
                 ExtraSymbolItem("ZWJ", "\u200D"),
@@ -163,36 +175,70 @@ object SymbolLayout {
                 ExtraSymbolItem("৲", "৲"),
                 ExtraSymbolItem("৺", "৺"),
                 ExtraSymbolItem("৻", "৻"),
-                ExtraSymbolItem("ঽ", "ঽ")
+                ExtraSymbolItem("ঽ", "ঽ"),
+                ExtraSymbolItem("—", "—"),
+                ExtraSymbolItem("–", "–"),
+                ExtraSymbolItem("ঀ", "ঀ"),
+                ExtraSymbolItem("ঌ", "ঌ"),
+                ExtraSymbolItem("ৠ", "ৠ"),
+                ExtraSymbolItem("ৡ", "ৡ"),
+                ExtraSymbolItem("◌", "\u25CC")
             )
         ),
         ExtraSymbolGroup(
-            id = "legal",
-            title = "লেখা",
-            items = listOf("©", "®", "™", "¶", "†", "‡", "‹", "›", "¦", "´")
-                .map { ExtraSymbolItem(it, it) }
-        ),
-        ExtraSymbolGroup(
-            id = "math",
-            title = "গণিত",
+            category = SymbolCategory.LEKHA,
+            title = SymbolCategory.LEKHA.title,
             items = listOf(
-                "−", "¬", "≈", "∞", "π", "Ω", "µ", "∑", "∫", "∂", "∆",
-                "∈", "∩", "∪", "∧", "∨", "∴", "²", "³", "½", "¼", "¾"
+                "©", "®", "™", "¶", "†", "‡", "‹", "›", "¦", "´",
+                "„", "‚", "′", "″", "◦", "▪", "★", "☆"
             ).map { ExtraSymbolItem(it, it) }
         ),
         ExtraSymbolGroup(
-            id = "arrows",
-            title = "তীর",
-            items = listOf("←", "→", "↑", "↓", "↔", "⇒", "✓", "✗")
-                .map { ExtraSymbolItem(it, it) }
+            category = SymbolCategory.MATH,
+            title = SymbolCategory.MATH.title,
+            items = listOf(
+                "−", "¬", "≈", "∞", "π", "Ω", "µ", "∑", "∫", "∂", "∆",
+                "∈", "∩", "∪", "∧", "∨", "∴", "²", "³", "½", "¼", "¾",
+                "⁰", "¹", "⁴", "⁵", "⁶", "⁷", "⁸", "⁹", "₀", "₁", "₂", "₃",
+                "∀", "∃", "∉", "⊂", "⊃", "∅", "∝", "∠", "⊥", "∥", "∵", "⅓", "⅔", "≡"
+            ).map { ExtraSymbolItem(it, it) }
         ),
         ExtraSymbolGroup(
-            id = "currency",
-            title = "মুদ্রা",
-            items = listOf("₩", "₽", "₺", "₿", "₫")
-                .map { ExtraSymbolItem(it, it) }
+            category = SymbolCategory.GREEK,
+            title = SymbolCategory.GREEK.title,
+            items = listOf(
+                "α", "β", "γ", "δ", "ε", "ζ", "η", "θ", "ι", "κ", "λ", "ν",
+                "ξ", "ρ", "σ", "τ", "υ", "φ", "χ", "ψ", "ω", "Γ", "Θ", "Λ",
+                "Σ", "Φ", "Ψ", "ϑ"
+            ).map { ExtraSymbolItem(it, it) }
+        ),
+        ExtraSymbolGroup(
+            category = SymbolCategory.ARROWS,
+            title = SymbolCategory.ARROWS.title,
+            items = listOf(
+                "←", "→", "↑", "↓", "↔", "⇒", "✓", "✗",
+                "↖", "↗", "↘", "↙", "⇐", "⇔", "↺", "↻", "➔", "➤"
+            ).map { ExtraSymbolItem(it, it) }
+        ),
+        ExtraSymbolGroup(
+            category = SymbolCategory.CURRENCY,
+            title = SymbolCategory.CURRENCY.title,
+            items = listOf(
+                "₩", "₽", "₺", "₿", "₫", "฿", "₦", "₱", "₴", "₪", "₮", "₸", "₵", "¤"
+            ).map { ExtraSymbolItem(it, it) }
         )
     )
+
+    fun itemsForCategory(
+        category: SymbolCategory,
+        recentSymbols: List<ExtraSymbolItem>
+    ): List<ExtraSymbolItem> {
+        return when (category) {
+            SymbolCategory.RECENT -> recentSymbols
+            SymbolCategory.GENERAL -> emptyList()
+            else -> EXTRA_SYMBOL_GROUPS.firstOrNull { it.category == category }?.items.orEmpty()
+        }
+    }
 
     fun longPressOptionsFor(
         symbol: String,

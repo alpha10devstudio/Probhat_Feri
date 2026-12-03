@@ -1,4 +1,4 @@
-import { CheckCircle2, AlertTriangle, Smartphone, Layers, FileCode2, GitBranch, Keyboard } from 'lucide-react';
+import { CheckCircle2, Smartphone, Layers, FileCode2, GitBranch, Keyboard } from 'lucide-react';
 import { useState } from 'react';
 
 type Tab = 'overview' | 'mapping' | 'symbols' | 'files';
@@ -12,28 +12,28 @@ interface MappingRow {
   note?: string;
 }
 
-const BIJOY_MAPPINGS: MappingRow[] = [
-  { code: 'KeyQ', id: 'q', base: 'ঙ', shift: 'ং', verified: false, note: 'Unverified in draft (v:false)' },
-  { code: 'KeyW', id: 'w', base: 'য', shift: 'য়', verified: false, note: 'Unverified in draft (v:false)' },
+const PROBHAT_BANGLA_MAPPINGS: MappingRow[] = [
+  { code: 'KeyQ', id: 'q', base: 'ঙ', shift: 'ং', verified: false, note: 'Under review' },
+  { code: 'KeyW', id: 'w', base: 'য', shift: 'য়', verified: false, note: 'Under review' },
   { code: 'KeyE', id: 'e', base: 'ড', shift: 'ঢ', verified: true },
   { code: 'KeyR', id: 'r', base: 'প', shift: 'ফ', verified: true },
   { code: 'KeyT', id: 't', base: 'ট', shift: 'ঠ', verified: true },
   { code: 'KeyY', id: 'y', base: 'চ', shift: 'ছ', verified: true },
-  { code: 'KeyU', id: 'u', base: 'জ', shift: 'ঝ', verified: true, note: 'LP: জ্ঞ' },
+  { code: 'KeyU', id: 'u', base: 'জ', shift: 'ঝ', verified: true },
   { code: 'KeyI', id: 'i', base: 'হ', shift: 'ঞ', verified: true },
   { code: 'KeyO', id: 'o', base: 'গ', shift: 'ঘ', verified: true },
-  { code: 'KeyP', id: 'p', base: 'ড়', shift: 'ঢ়', verified: false, note: 'Unverified in draft (v:false)' },
-  { code: 'KeyA', id: 'a', base: 'ৃ', shift: 'ৎ', verified: true, note: 'Special mod: ৎ standalone U+09CE' },
+  { code: 'KeyP', id: 'p', base: 'ড়', shift: 'ঢ়', verified: false, note: 'Under review' },
+  { code: 'KeyA', id: 'a', base: 'ৃ', shift: 'ৎ', verified: true, note: 'Standalone U+09CE on Shift' },
   { code: 'KeyS', id: 's', base: 'ু', shift: 'ূ', verified: true },
   { code: 'KeyD', id: 'd', base: 'ি', shift: 'ী', verified: true },
-  { code: 'KeyF', id: 'f', base: 'া', shift: 'অ', verified: false, note: 'Unverified অ + provisional vowel LP' },
-  { code: 'KeyG', id: 'g', base: '্', shift: '।', verified: true, note: 'Special mod: Danda stays Shift+G' },
+  { code: 'KeyF', id: 'f', base: 'া', shift: 'অ', verified: false, note: 'Under review' },
+  { code: 'KeyG', id: 'g', base: '্', shift: '।', verified: true, note: 'Danda on Shift+G' },
   { code: 'KeyH', id: 'h', base: 'ব', shift: 'ভ', verified: true },
-  { code: 'KeyJ', id: 'j', base: 'ক', shift: 'খ', verified: true, note: 'LP: ক্ষ' },
-  { code: 'KeyK', id: 'k', base: 'ত', shift: 'থ', verified: true, note: 'Special mod: ত / Shift+থ' },
+  { code: 'KeyJ', id: 'j', base: 'ক', shift: 'খ', verified: true },
+  { code: 'KeyK', id: 'k', base: 'ত', shift: 'থ', verified: true },
   { code: 'KeyL', id: 'l', base: 'দ', shift: 'ধ', verified: true },
-  { code: 'KeyZ', id: 'z', base: 'ঁ', shift: 'ঃ', verified: true, note: 'Special mod: ঁ / ঃ' },
-  { code: 'KeyX', id: 'x', base: 'ও', shift: 'ৗ', verified: false, note: 'Unverified in draft (v:false)' },
+  { code: 'KeyZ', id: 'z', base: 'ঁ', shift: 'ঃ', verified: true },
+  { code: 'KeyX', id: 'x', base: 'ও', shift: 'ৗ', verified: false, note: 'Under review' },
   { code: 'KeyC', id: 'c', base: 'ে', shift: 'ৈ', verified: true },
   { code: 'KeyV', id: 'v', base: 'র', shift: 'ল', verified: true },
   { code: 'KeyB', id: 'b', base: 'ন', shift: 'ণ', verified: true },
@@ -53,6 +53,17 @@ const SYMBOL_SHIFT = [
   ['|', '≤', '≥', '`', '^', '√', '°'],
 ];
 
+const SYMBOL_CATEGORIES = [
+  'Recent',
+  'General',
+  'বাংলা',
+  'লেখা',
+  'Math',
+  'Greek',
+  'Arrows',
+  'Currency',
+];
+
 const PROJECT_FILES = [
   '.github/workflows/android-debug-apk.yml',
   'settings.gradle.kts',
@@ -66,16 +77,19 @@ const PROJECT_FILES = [
   'app/src/main/java/com/probhatferi/ime/data/KeyModel.kt',
   'app/src/main/java/com/probhatferi/ime/data/KeyboardSettings.kt',
   'app/src/main/java/com/probhatferi/ime/settings/SettingsRepository.kt',
-  'app/src/main/java/com/probhatferi/ime/layout/Bijoy52Mapping.kt',
+  'app/src/main/java/com/probhatferi/ime/clipboard/ClipboardRepository.kt',
+  'app/src/main/java/com/probhatferi/ime/layout/ProbhatBanglaLayout.kt',
   'app/src/main/java/com/probhatferi/ime/layout/EnglishLayout.kt',
   'app/src/main/java/com/probhatferi/ime/layout/SymbolLayout.kt',
+  'app/src/main/java/com/probhatferi/ime/layout/EmojiCatalog.kt',
   'app/src/main/java/com/probhatferi/ime/typing/UnicodeComposer.kt',
+  'app/src/main/java/com/probhatferi/ime/typing/WordSuggestionEngine.kt',
   'app/src/main/java/com/probhatferi/ime/typing/InputConnectionHelper.kt',
   'app/src/main/java/com/probhatferi/ime/keyboard/ProbhatKeyboardView.kt',
   'app/src/main/java/com/probhatferi/ime/ime/ProbhatFeriImeService.kt',
   'app/src/main/java/com/probhatferi/ime/ui/MainActivity.kt',
   'app/src/test/java/com/probhatferi/ime/SymbolLayoutTest.kt',
-  'app/src/test/java/com/probhatferi/ime/Bijoy52MappingTest.kt',
+  'app/src/test/java/com/probhatferi/ime/ProbhatBanglaLayoutTest.kt',
 ];
 
 export default function App() {
@@ -93,12 +107,12 @@ export default function App() {
             <div>
               <h1 className="text-lg font-semibold tracking-tight">প্রভাত ফেরী — PROBHAT FERI</h1>
               <p className="text-xs text-[#9aa3ad]">
-                Native Android IME (Kotlin · InputMethodService · Bijoy 52) — Phase 1 Foundation
+                Independent Bengali &amp; English Android Keyboard (IME)
               </p>
             </div>
           </div>
           <span className="text-xs px-2.5 py-1 rounded-md bg-[#22c3e6]/15 text-[#22c3e6] border border-[#22c3e6]/30">
-            Phase 1 Ready for GitHub Actions APK Build
+            3-Section Fixed-Height IME · GitHub Actions Signed APK
           </span>
         </div>
       </header>
@@ -108,8 +122,8 @@ export default function App() {
           {(
             [
               ['overview', 'Architecture & CI'],
-              ['mapping', 'Bijoy 52 Audit'],
-              ['symbols', 'Approved Symbols (10/9/7)'],
+              ['mapping', 'PROBHAT FERI Bangla Layout'],
+              ['symbols', 'Symbols & 8 Categories'],
               ['files', 'Android Project Tree'],
             ] as const
           ).map(([id, label]) => (
@@ -134,32 +148,31 @@ export default function App() {
             <div className="bg-[#2a2d31] border border-[#3d4147] rounded-xl p-5 space-y-3">
               <div className="flex items-center gap-2 text-[#22c3e6] font-medium">
                 <Smartphone className="w-4 h-4" />
-                <span>Native Android IME Architecture</span>
+                <span>3-Section Fixed-Height Android IME</span>
               </div>
               <ul className="text-sm text-[#cfd4da] space-y-2">
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    Real <code>InputMethodService</code> (<code>ProbhatFeriImeService</code>) with{' '}
-                    <code>BIND_INPUT_METHOD</code> and <code>bn_BD</code> / <code>en_US</code> subtypes.
+                    <strong>Context Row:</strong> Compact 3-word suggestions in Normal mode; replaced by 8 scrollable Symbol Category tabs in Symbol mode.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    No Word Suggestion / Auto-Correction bar; clean Vector Drawable toolbar (zero emoji UI icons).
+                    <strong>Main Toolbar (5 options):</strong> Settings, Theme Toggle (Sun/Moon), Microphone (SpeechRecognizer), Clipboard, and Emoji.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    Long-press popup (default 380 ms, configurable 200–600 ms via Jetpack DataStore) with no mandatory swipe.
+                    <strong>Direct Shift Long Press:</strong> Hold any character key (0.15s–1.00s, default 0.38s) to insert its Shift alternative directly without a popup.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    Setup launcher (<code>MainActivity</code>) with Android IME enable/select shortcuts, test input, and live settings.
+                    <strong>Developer Combo Popups:</strong> Dedicated programming combo popups on approved symbol keys, independent from Direct Shift Long Press.
                   </span>
                 </li>
               </ul>
@@ -171,30 +184,19 @@ export default function App() {
                 <span>GitHub Actions APK Pipeline</span>
               </div>
               <p className="text-sm text-[#cfd4da]">
-                Push this repository to GitHub to trigger <code>.github/workflows/android-debug-apk.yml</code>:
+                Push this repository to GitHub to run <code>.github/workflows/android-debug-apk.yml</code>:
               </p>
               <ol className="text-sm text-[#9aa3ad] space-y-1.5 list-decimal list-inside">
-                <li>JDK 17 (Temurin) + Android SDK + Gradle 8.7 setup</li>
+                <li>JDK 17 (Temurin) + Android SDK (Platform 34) + Gradle 8.7</li>
                 <li>
                   Decodes <code>ANDROID_KEYSTORE_BASE64</code> with <code>KEYSTORE_PASSWORD</code>,{' '}
                   <code>KEY_ALIAS</code> &amp; <code>KEY_PASSWORD</code> when configured
                 </li>
                 <li>Runs <code>./gradlew testDebugUnitTest</code></li>
                 <li>
-                  Builds signed <code>app-debug.apk</code> and <code>app-release.apk</code> so updates install seamlessly
+                  Builds signed <code>app-debug.apk</code> and <code>app-release.apk</code> for seamless updates
                 </li>
               </ol>
-            </div>
-
-            <div className="md:col-span-2 bg-[#2a2d31] border border-amber-500/40 rounded-xl p-5 space-y-2">
-              <div className="flex items-center gap-2 text-amber-400 font-medium">
-                <AlertTriangle className="w-4 h-4" />
-                <span>Items Flagged for Verification Before Phase 2 Finalization</span>
-              </div>
-              <p className="text-sm text-[#cfd4da]">
-                These items from the HTML prototype were explicitly marked unverified (<code>v: false</code>) and preserved without guessing:
-                <strong> KeyQ Shift (ং)</strong>, <strong>KeyW Shift (য়)</strong>, <strong>KeyP (ড় / ঢ়)</strong>, <strong>KeyF Shift (অ + provisional vowel LP)</strong>, <strong>KeyX (ও / ৗ)</strong>, Bangla Number-row Shift symbols, and physical keyboard Bangla punctuation keys.
-              </p>
             </div>
           </div>
         )}
@@ -204,9 +206,9 @@ export default function App() {
             <div className="p-4 border-b border-[#3d4147] flex items-center justify-between">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <Layers className="w-4 h-4 text-[#22c3e6]" />
-                <span>Bijoy 52 + Special Modifications (26 Alpha Keys)</span>
+                <span>PROBHAT FERI Bengali Key Mapping (26 Alpha Keys)</span>
               </div>
-              <span className="text-xs text-[#9aa3ad]">21 verified · 5 flagged for review</span>
+              <span className="text-xs text-[#9aa3ad]">Tap = Base · Hold = Direct Shift</span>
             </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
@@ -220,7 +222,7 @@ export default function App() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#33373c]">
-                  {BIJOY_MAPPINGS.map((row) => (
+                  {PROBHAT_BANGLA_MAPPINGS.map((row) => (
                     <tr key={row.code} className="hover:bg-[#33373c]/40">
                       <td className="px-4 py-2 font-mono text-xs text-[#22c3e6]">{row.code}</td>
                       <td className="px-4 py-2 text-base">{row.base}</td>
@@ -229,7 +231,7 @@ export default function App() {
                         {row.verified ? (
                           <span className="text-xs text-emerald-400">Verified</span>
                         ) : (
-                          <span className="text-xs text-amber-400 font-medium">UNVERIFIED</span>
+                          <span className="text-xs text-amber-400 font-medium">Review</span>
                         )}
                       </td>
                       <td className="px-4 py-2 text-xs text-[#9aa3ad]">{row.note ?? '—'}</td>
@@ -243,12 +245,19 @@ export default function App() {
 
         {tab === 'symbols' && (
           <div className="bg-[#2a2d31] border border-[#3d4147] rounded-xl p-5 space-y-4">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-base font-medium">Approved Symbol Layout (10 / 9 / 7 Keys)</h2>
-                <p className="text-xs text-[#9aa3ad]">
-                  Identical alignment between Normal and Shift layers (` next to ^ under [ and ]).
-                </p>
+                <h2 className="text-base font-medium">Symbol Mode Categories &amp; General Layer (10 / 9 / 7)</h2>
+                <div className="flex flex-wrap gap-1.5 mt-2">
+                  {SYMBOL_CATEGORIES.map((cat) => (
+                    <span
+                      key={cat}
+                      className="px-2.5 py-1 rounded-md bg-[#33373c] text-xs text-[#cfd4da]"
+                    >
+                      {cat}
+                    </span>
+                  ))}
+                </div>
               </div>
               <button
                 onClick={() => setShiftSym(!shiftSym)}
@@ -286,7 +295,7 @@ export default function App() {
           <div className="bg-[#2a2d31] border border-[#3d4147] rounded-xl p-5 space-y-3">
             <div className="flex items-center gap-2 text-sm font-medium text-[#22c3e6]">
               <FileCode2 className="w-4 h-4" />
-              <span>Phase 1 Android Native Source Files</span>
+              <span>PROBHAT FERI Android Source Files</span>
             </div>
             <div className="grid sm:grid-cols-2 gap-2">
               {PROJECT_FILES.map((file) => (

@@ -1,5 +1,6 @@
 package com.probhatferi.ime
 
+import com.probhatferi.ime.data.SymbolCategory
 import com.probhatferi.ime.layout.SymbolLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -30,6 +31,23 @@ class SymbolLayoutTest {
     }
 
     @Test
+    fun contextRowHasExactlyEightCategoriesWithRecentFirst() {
+        assertEquals(
+            listOf(
+                SymbolCategory.RECENT,
+                SymbolCategory.GENERAL,
+                SymbolCategory.BANGLA,
+                SymbolCategory.LEKHA,
+                SymbolCategory.MATH,
+                SymbolCategory.GREEK,
+                SymbolCategory.ARROWS,
+                SymbolCategory.CURRENCY
+            ),
+            SymbolLayout.CATEGORY_ORDER
+        )
+    }
+
+    @Test
     fun developerComboFilterRemovesCombosWhenDisabled() {
         val withCombos = SymbolLayout.longPressOptionsFor(
             symbol = "=",
@@ -51,7 +69,7 @@ class SymbolLayoutTest {
 
     @Test
     fun extraSymbolGroupsContainNoEmptyItems() {
-        assertTrue(SymbolLayout.EXTRA_SYMBOL_GROUPS.isNotEmpty())
+        assertEquals(6, SymbolLayout.EXTRA_SYMBOL_GROUPS.size)
         SymbolLayout.EXTRA_SYMBOL_GROUPS.forEach { group ->
             assertTrue(group.items.isNotEmpty())
             group.items.forEach { item ->

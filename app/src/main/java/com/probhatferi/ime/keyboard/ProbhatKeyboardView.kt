@@ -2,10 +2,11 @@ package com.probhatferi.ime.keyboard
 
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
+import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
@@ -13,24 +14,37 @@ import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
-import androidx.core.content.ContextCompat
 import com.probhatferi.ime.R
 import com.probhatferi.ime.data.BracketPairMode
+import com.probhatferi.ime.data.ClipboardEntry
+import com.probhatferi.ime.data.DisplayPanelMode
+import com.probhatferi.ime.data.EditingAction
+import com.probhatferi.ime.data.ExtraSymbolItem
 import com.probhatferi.ime.data.KeyboardLanguage
 import com.probhatferi.ime.data.KeyboardSettings
 import com.probhatferi.ime.data.KeyboardThemeMode
 import com.probhatferi.ime.data.LongPressOption
 import com.probhatferi.ime.data.ShiftState
-import com.probhatferi.ime.layout.Bijoy52Mapping
+import com.probhatferi.ime.data.SymbolCategory
+import com.probhatferi.ime.layout.EmojiCatalog
 import com.probhatferi.ime.layout.EnglishLayout
+import com.probhatferi.ime.layout.ProbhatBanglaLayout
 import com.probhatferi.ime.layout.SymbolLayout
 import kotlin.math.abs
 
+/**
+ * Three-section fixed-height PROBHAT FERI keyboard view:
+ *  1. Context Row (Suggestions in Normal mode; 8 Category Tabs in Symbol mode)
+ *  2. Main Toolbar (Strictly 5 options: Settings, Theme Toggle, Mic, Clipboard, Emoji)
+ *  3. Keyboard Display Area (Fixed height shared across Normal, Symbol, Clipboard, Emoji, Editing)
+ */
 class ProbhatKeyboardView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
@@ -39,18 +53,31 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     interface Listener {
         fun onCommitText(text: String)
+        fun onCommitSymbol(symbol: String)
         fun onCommitPair(open: String, close: String)
         fun onBackspace()
         fun onEnter()
         fun onLanguageChanged(language: KeyboardLanguage)
         fun onThemeToggleRequested(newMode: KeyboardThemeMode)
         fun onOpenSettings()
+        fun onToggleVoiceTyping()
+        fun onCancelVoiceTyping()
+        fun onSuggestionSelected(word: String)
+        fun onSymbolCategorySelected(category: SymbolCategory)
+        fun onExtraSymbolSelected(item: ExtraSymbolItem)
+        fun onEmojiSelected(emoji: String)
+        fun onEditingAction(action: EditingAction)
+        fun onPasteClipboardItem(entry: ClipboardEntry)
+        fun onTogglePinClipboardItem(entry: ClipboardEntry)
+        fun onDeleteClipboardItem(entry: ClipboardEntry)
+        fun onClearUnpinnedClipboard()
     }
 
     private data class ThemeColors(
         val kbBg: Int,
         val keyBg: Int,
         val specialBg: Int,
+        val panelBg: Int,
         val text: Int,
         val muted: Int,
         val accent: Int,
@@ -61,40 +88,48 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var settings: KeyboardSettings = KeyboardSettings()
     private var language: KeyboardLanguage = KeyboardLanguage.BENGALI
     private var shiftState: ShiftState = ShiftState.OFF
-    private var symbolMode: Boolean = false
-    private var showMoreInfoDrawer: Boolean = false
+    private var displayMode: DisplayPanelMode = DisplayPanelMode.NORMAL
+    private var activeSymbolCategory: SymbolCategory = SymbolCategory.RECENT
+    private var activeEmojiCategoryIndex: Int = 1 // Smileys by default when Recent empty
     private var isSystemDark: Boolean = true
+    private var isSensitiveField: Boolean = false
+
+    private var suggestions: List<String> = emptyList()
+    private var clipboardEntries: List<ClipboardEntry> = emptyList()
+    private var isVoiceListening: Boolean = false
+    private var voiceStatusMessage: String? = null
 
     private val handler = Handler(Looper.getMainLooper())
     private var activePopup: PopupWindow? = null
+    private val audioManager by lazy {
+        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+    }
 
+    // Exactly 3 primary horizontal sections
+    private val contextRowContainer = LinearLayout(context).apply {
+        orientation = HORIZONTAL
+        gravity = Gravity.CENTER_VERTICAL
+    }
     private val toolbarContainer = LinearLayout(context).apply {
         orientation = HORIZONTAL
         gravity = Gravity.CENTER_VERTICAL
     }
-    private val infoDrawerContainer = ScrollView(context).apply {
-        visibility = View.GONE
-    }
-    private val keysContainer = LinearLayout(context).apply {
-        orientation = VERTICAL
-    }
+    private val displayAreaContainer = FrameLayout(context)
 
     init {
         orientation = VERTICAL
-        setPadding(dp(4), dp(6), dp(4), dp(8))
+        setPadding(dp(4), dp(4), dp(4), dp(6))
+        addView(
+            contextRowContainer,
+            LayoutParams(LayoutParams.MATCH_PARENT, dp(settings.contextRowHeightDp))
+        )
         addView(
             toolbarContainer,
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            LayoutParams(LayoutParams.MATCH_PARENT, dp(settings.toolbarHeightDp))
         )
         addView(
-            infoDrawerContainer,
-            LayoutParams(LayoutParams.MATCH_PARENT, dp(150)).apply {
-                setMargins(dp(4), dp(2), dp(4), dp(6))
-            }
-        )
-        addView(
-            keysContainer,
-            LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT)
+            displayAreaContainer,
+            LayoutParams(LayoutParams.MATCH_PARENT, dp(settings.keyboardHeightDp))
         )
         render()
     }
@@ -105,10 +140,20 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     fun updateSettings(newSettings: KeyboardSettings, systemDark: Boolean) {
         val prevDefaultLang = settings.defaultLanguage
+        val prevRememberCat = settings.rememberLastSymbolCategory
         settings = newSettings
         isSystemDark = systemDark
         if (prevDefaultLang != newSettings.defaultLanguage) {
             language = newSettings.defaultLanguage
+        }
+        if (newSettings.rememberLastSymbolCategory && !prevRememberCat) {
+            activeSymbolCategory = newSettings.lastSymbolCategory
+        } else if (displayMode != DisplayPanelMode.SYMBOL) {
+            activeSymbolCategory = if (newSettings.rememberLastSymbolCategory) {
+                newSettings.lastSymbolCategory
+            } else {
+                SymbolCategory.RECENT
+            }
         }
         render()
     }
@@ -117,14 +162,47 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         if (language != newLanguage) {
             language = newLanguage
             shiftState = ShiftState.OFF
-            symbolMode = false
+            if (displayMode == DisplayPanelMode.SYMBOL) {
+                displayMode = DisplayPanelMode.NORMAL
+            }
             render()
         }
     }
 
     fun getLanguage(): KeyboardLanguage = language
 
-    fun isSymbolMode(): Boolean = symbolMode
+    fun isSymbolMode(): Boolean = displayMode == DisplayPanelMode.SYMBOL
+
+    fun setSensitiveField(sensitive: Boolean) {
+        if (isSensitiveField != sensitive) {
+            isSensitiveField = sensitive
+            if (displayMode == DisplayPanelMode.CLIPBOARD) {
+                renderDisplayArea(resolveColors())
+            }
+        }
+    }
+
+    fun setSuggestions(newSuggestions: List<String>) {
+        suggestions = newSuggestions.take(3)
+        if (displayMode != DisplayPanelMode.SYMBOL && !isVoiceListening && voiceStatusMessage == null) {
+            renderContextRow(resolveColors())
+        }
+    }
+
+    fun setClipboardEntries(entries: List<ClipboardEntry>) {
+        clipboardEntries = entries
+        if (displayMode == DisplayPanelMode.CLIPBOARD) {
+            renderDisplayArea(resolveColors())
+        }
+    }
+
+    fun setVoiceState(listening: Boolean, statusMessage: String? = null) {
+        isVoiceListening = listening
+        voiceStatusMessage = statusMessage
+        val colors = resolveColors()
+        renderContextRow(colors)
+        renderToolbar(colors)
+    }
 
     fun setCapsLockActive(active: Boolean) {
         shiftState = if (active) ShiftState.CAPS_LOCK else ShiftState.OFF
@@ -136,17 +214,21 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         activePopup = null
     }
 
-    private fun resolveColors(): ThemeColors {
-        val useDark = when (settings.themeMode) {
+    private fun isDarkThemeActive(): Boolean {
+        return when (settings.themeMode) {
             KeyboardThemeMode.DARK -> true
             KeyboardThemeMode.LIGHT -> false
             KeyboardThemeMode.SYSTEM -> isSystemDark
         }
-        return if (useDark) {
+    }
+
+    private fun resolveColors(): ThemeColors {
+        return if (isDarkThemeActive()) {
             ThemeColors(
                 kbBg = Color.parseColor("#2A2D31"),
                 keyBg = Color.parseColor("#3D4147"),
                 specialBg = Color.parseColor("#33373C"),
+                panelBg = Color.parseColor("#23262A"),
                 text = Color.parseColor("#FFFFFF"),
                 muted = Color.parseColor("#9AA3AD"),
                 accent = Color.parseColor("#22C3E6"),
@@ -157,6 +239,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 kbBg = Color.parseColor("#CFD4DA"),
                 keyBg = Color.parseColor("#FFFFFF"),
                 specialBg = Color.parseColor("#E3E7EB"),
+                panelBg = Color.parseColor("#DDE1E6"),
                 text = Color.parseColor("#111316"),
                 muted = Color.parseColor("#56606B"),
                 accent = Color.parseColor("#0A8AA8"),
@@ -165,229 +248,365 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private fun computeDisplayAreaHeightPx(): Int {
+        val rowCount = if (settings.numberRowEnabled) 5 else 4
+        val spacingPx = dp(settings.keySpacingDp)
+        val rowsHeightPx = (rowCount * dp(settings.keyHeightDp)) + ((rowCount - 1) * spacingPx)
+        return maxOf(dp(settings.keyboardHeightDp), rowsHeightPx)
+    }
+
     private fun render() {
         dismissPopups()
         val colors = resolveColors()
         setBackgroundColor(colors.kbBg)
 
-        renderToolbar(colors)
-        renderInfoDrawer(colors)
-        renderKeyRows(colors)
-    }
-
-    private fun renderToolbar(colors: ThemeColors) {
-        toolbarContainer.visibility = if (settings.toolbarVisible) View.VISIBLE else View.GONE
-        toolbarContainer.removeAllViews()
-        if (!settings.toolbarVisible) return
-
-        toolbarContainer.setPadding(dp(4), dp(2), dp(4), dp(6))
-
-        val items = listOf(
-            Triple(R.drawable.ic_symbols, context.getString(R.string.toolbar_symbols)) {
-                symbolMode = !symbolMode
-                shiftState = ShiftState.OFF
-                render()
-            },
-            Triple(R.drawable.ic_language, context.getString(R.string.toolbar_language)) {
-                switchLanguage()
-            },
-            Triple(R.drawable.ic_theme, context.getString(R.string.toolbar_theme)) {
-                val nextTheme = if (settings.themeMode == KeyboardThemeMode.LIGHT) {
-                    KeyboardThemeMode.DARK
-                } else {
-                    KeyboardThemeMode.LIGHT
-                }
-                listener?.onThemeToggleRequested(nextTheme)
-            },
-            Triple(R.drawable.ic_settings, context.getString(R.string.toolbar_settings)) {
-                listener?.onOpenSettings()
-            },
-            Triple(R.drawable.ic_more, context.getString(R.string.toolbar_more)) {
-                showMoreInfoDrawer = !showMoreInfoDrawer
-                render()
-            }
+        contextRowContainer.layoutParams = LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            dp(settings.contextRowHeightDp)
+        )
+        toolbarContainer.layoutParams = LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            dp(settings.toolbarHeightDp)
+        )
+        displayAreaContainer.layoutParams = LayoutParams(
+            LayoutParams.MATCH_PARENT,
+            computeDisplayAreaHeightPx()
         )
 
-        items.forEachIndexed { index, (iconRes, desc, action) ->
-            val isHighlighted = (index == 0 && symbolMode) || (index == 4 && showMoreInfoDrawer)
-            val btn = LinearLayout(context).apply {
+        renderContextRow(colors)
+        renderToolbar(colors)
+        renderDisplayArea(colors)
+    }
+
+    // ========== SECTION 1: CONTEXT ROW (SUGGESTIONS OR 8 SYMBOL CATEGORIES) ==========
+
+    private fun renderContextRow(colors: ThemeColors) {
+        contextRowContainer.removeAllViews()
+        contextRowContainer.setPadding(dp(4), dp(2), dp(4), dp(2))
+
+        if (isVoiceListening || !voiceStatusMessage.isNullOrEmpty()) {
+            renderVoiceStatusInContextRow(colors)
+            return
+        }
+
+        if (displayMode == DisplayPanelMode.SYMBOL) {
+            renderSymbolCategoryTabs(colors)
+        } else {
+            renderSuggestionRow(colors)
+        }
+    }
+
+    private fun renderVoiceStatusInContextRow(colors: ThemeColors) {
+        val msgView = TextView(context).apply {
+            text = voiceStatusMessage ?: context.getString(
+                R.string.msg_mic_listening,
+                if (language == KeyboardLanguage.BENGALI) "বাংলা" else "English"
+            )
+            setTextColor(if (isVoiceListening) colors.accent else colors.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            ellipsize = TextUtils.TruncateAt.END
+            maxLines = 1
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        contextRowContainer.addView(msgView, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+
+        val cancelBtn = TextView(context).apply {
+            text = if (isVoiceListening) "Stop" else "OK"
+            setTextColor(colors.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = roundedDrawable(colors.specialBg, 6)
+            setOnClickListener {
+                voiceStatusMessage = null
+                listener?.onCancelVoiceTyping()
+            }
+        }
+        contextRowContainer.addView(
+            cancelBtn,
+            LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply {
+                marginStart = dp(6)
+            }
+        )
+    }
+
+    private fun renderSuggestionRow(colors: ThemeColors) {
+        val visibleSuggestions = suggestions.take(3)
+        val slotContainer = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        if (visibleSuggestions.isEmpty()) {
+            val placeholder = TextView(context).apply {
+                text = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "PROBHAT FERI"
+                setTextColor(colors.muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 gravity = Gravity.CENTER
-                setPadding(dp(8), dp(6), dp(8), dp(6))
+            }
+            slotContainer.addView(placeholder, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        } else {
+            visibleSuggestions.forEachIndexed { idx, word ->
+                val chip = TextView(context).apply {
+                    text = word
+                    setTextColor(colors.text)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    ellipsize = TextUtils.TruncateAt.END
+                    setPadding(dp(8), dp(2), dp(8), dp(2))
+                    background = roundedDrawable(colors.specialBg, 7)
+                    setOnClickListener {
+                        performKeyFeedback(this)
+                        listener?.onSuggestionSelected(word)
+                    }
+                }
+                slotContainer.addView(
+                    chip,
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (idx < visibleSuggestions.lastIndex) marginEnd = dp(5)
+                    }
+                )
+            }
+        }
+
+        contextRowContainer.addView(slotContainer, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+
+        // Compact Editing Tools trigger at far right of Context Row
+        val editActive = displayMode == DisplayPanelMode.EDITING
+        val editBtn = FrameLayout(context).apply {
+            background = roundedDrawable(
+                if (editActive) colors.activeBlue else colors.specialBg,
+                7
+            )
+            contentDescription = context.getString(R.string.toolbar_edit)
+            setOnClickListener {
+                performKeyFeedback(this)
+                displayMode = if (displayMode == DisplayPanelMode.EDITING) {
+                    DisplayPanelMode.NORMAL
+                } else {
+                    DisplayPanelMode.EDITING
+                }
+                render()
+            }
+        }
+        val editIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_edit)
+            setColorFilter(if (editActive) Color.WHITE else colors.accent)
+        }
+        editBtn.addView(editIcon, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
+        contextRowContainer.addView(
+            editBtn,
+            LayoutParams(dp(34), LayoutParams.MATCH_PARENT).apply {
+                marginStart = dp(6)
+            }
+        )
+    }
+
+    private fun renderSymbolCategoryTabs(colors: ThemeColors) {
+        val scroll = HorizontalScrollView(context).apply {
+            isHorizontalScrollBarEnabled = false
+        }
+        val row = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        SymbolLayout.CATEGORY_ORDER.forEachIndexed { idx, category ->
+            val selected = category == activeSymbolCategory
+            val tab = TextView(context).apply {
+                text = category.title
+                setTextColor(if (selected) Color.WHITE else colors.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = roundedDrawable(
-                    color = if (isHighlighted) colors.keyBg else Color.TRANSPARENT,
-                    radiusDp = 8
+                    if (selected) colors.activeBlue else colors.specialBg,
+                    7
+                )
+                setOnClickListener {
+                    performKeyFeedback(this)
+                    activeSymbolCategory = category
+                    shiftState = ShiftState.OFF
+                    listener?.onSymbolCategorySelected(category)
+                    render()
+                }
+            }
+            row.addView(
+                tab,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply {
+                    if (idx < SymbolLayout.CATEGORY_ORDER.lastIndex) marginEnd = dp(4)
+                }
+            )
+        }
+
+        scroll.addView(row)
+        contextRowContainer.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    // ========== SECTION 2: MAIN TOOLBAR (STRICTLY 5 OPTIONS) ==========
+
+    private fun renderToolbar(colors: ThemeColors) {
+        toolbarContainer.removeAllViews()
+        toolbarContainer.setPadding(dp(4), dp(2), dp(4), dp(4))
+
+        val darkActive = isDarkThemeActive()
+        val themeIcon = if (darkActive) R.drawable.ic_sun else R.drawable.ic_moon
+
+        val actions: List<Triple<Int, String, Pair<Boolean, () -> Unit>>> = listOf(
+            Triple(
+                R.drawable.ic_settings,
+                context.getString(R.string.toolbar_settings),
+                false to { listener?.onOpenSettings() }
+            ),
+            Triple(
+                themeIcon,
+                context.getString(R.string.toolbar_theme),
+                false to {
+                    val next = if (darkActive) KeyboardThemeMode.LIGHT else KeyboardThemeMode.DARK
+                    listener?.onThemeToggleRequested(next)
+                }
+            ),
+            Triple(
+                R.drawable.ic_mic,
+                context.getString(R.string.toolbar_mic),
+                isVoiceListening to { listener?.onToggleVoiceTyping() }
+            ),
+            Triple(
+                R.drawable.ic_clipboard,
+                context.getString(R.string.toolbar_clipboard),
+                (displayMode == DisplayPanelMode.CLIPBOARD) to {
+                    displayMode = if (displayMode == DisplayPanelMode.CLIPBOARD) {
+                        DisplayPanelMode.NORMAL
+                    } else {
+                        DisplayPanelMode.CLIPBOARD
+                    }
+                    render()
+                }
+            ),
+            Triple(
+                R.drawable.ic_emoji,
+                context.getString(R.string.toolbar_emoji),
+                (displayMode == DisplayPanelMode.EMOJI) to {
+                    displayMode = if (displayMode == DisplayPanelMode.EMOJI) {
+                        DisplayPanelMode.NORMAL
+                    } else {
+                        DisplayPanelMode.EMOJI
+                    }
+                    render()
+                }
+            )
+        )
+
+        actions.forEach { (iconRes, desc, stateAndAction) ->
+            val (active, onClick) = stateAndAction
+            val btn = FrameLayout(context).apply {
+                background = roundedDrawable(
+                    if (active) colors.keyBg else Color.TRANSPARENT,
+                    8
                 )
                 contentDescription = desc
                 setOnClickListener {
-                    performHapticIfEnabled(this)
-                    action()
+                    performKeyFeedback(this)
+                    onClick()
                 }
             }
             val iv = ImageView(context).apply {
                 setImageResource(iconRes)
-                setColorFilter(colors.accent)
+                setColorFilter(if (active) colors.activeBlue else colors.accent)
             }
-            btn.addView(iv, LayoutParams(dp(20), dp(20)))
-            toolbarContainer.addView(btn, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+            btn.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            toolbarContainer.addView(btn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         }
     }
 
-    private fun renderInfoDrawer(colors: ThemeColors) {
-        infoDrawerContainer.visibility = if (showMoreInfoDrawer) View.VISIBLE else View.GONE
-        if (!showMoreInfoDrawer) return
+    // ========== SECTION 3: KEYBOARD DISPLAY AREA (FIXED HEIGHT) ==========
 
-        infoDrawerContainer.removeAllViews()
-        infoDrawerContainer.background = roundedDrawable(colors.specialBg, 10)
-        val tv = TextView(context).apply {
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            setTextColor(colors.text)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = Typeface.MONOSPACE
-            text = buildString {
-                append("PROBHAT FERI · Phase 1 Mapping Audit\n")
-                append("Language: ${if (language == KeyboardLanguage.BENGALI) "বাংলা (Bijoy 52)" else "English (QWERTY)"}\n")
-                append("Unverified keys (need confirmation):\n")
-                Bijoy52Mapping.UNVERIFIED_ITEMS.forEach { item ->
-                    append("• $item\n")
+    private fun renderDisplayArea(colors: ThemeColors) {
+        dismissPopups()
+        displayAreaContainer.removeAllViews()
+
+        when (displayMode) {
+            DisplayPanelMode.NORMAL -> renderNormalKeyboard(colors)
+            DisplayPanelMode.SYMBOL -> {
+                if (activeSymbolCategory == SymbolCategory.GENERAL) {
+                    renderGeneralSymbolKeyboard(colors)
+                } else {
+                    renderCategorySymbolPanel(colors)
                 }
             }
+            DisplayPanelMode.CLIPBOARD -> renderClipboardPanel(colors)
+            DisplayPanelMode.EMOJI -> renderEmojiPanel(colors)
+            DisplayPanelMode.EDITING -> renderEditingPanel(colors)
         }
-        infoDrawerContainer.addView(tv)
     }
 
-    private fun renderKeyRows(colors: ThemeColors) {
-        keysContainer.removeAllViews()
+    private fun renderNormalKeyboard(colors: ThemeColors) {
+        val root = LinearLayout(context).apply { orientation = VERTICAL }
+        val spacingPx = dp(settings.keySpacingDp)
         val shifted = shiftState != ShiftState.OFF
-        val keySpacingPx = dp(settings.keySpacingDp)
-        val keyHeightPx = dp(settings.keyHeightDp)
 
-        // Number Row
         if (settings.numberRowEnabled) {
-            val numRow = createRowLayout(keySpacingPx, horizontalPaddingPx = 0)
+            val numRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
             for (i in 0 until 10) {
-                val bnDigit = Bijoy52Mapping.BENGALI_DIGITS[i]
+                val bnDigit = ProbhatBanglaLayout.BENGALI_DIGITS[i]
                 val enDigit = EnglishLayout.DIGITS_NORMAL[i]
                 val enShift = EnglishLayout.DIGITS_SHIFT[i]
-
                 val primary = when {
-                    symbolMode && language == KeyboardLanguage.BENGALI -> bnDigit
-                    symbolMode -> enDigit
                     language == KeyboardLanguage.BENGALI -> bnDigit
                     shifted -> enShift
                     else -> enDigit
                 }
-                val lpOptions = if (language == KeyboardLanguage.ENGLISH && !symbolMode) {
-                    val alt = if (shifted) enDigit else enShift
-                    listOf(LongPressOption.Text(alt))
+                val directShiftAlt = if (language == KeyboardLanguage.ENGLISH) {
+                    if (shifted) enDigit else enShift
                 } else {
-                    emptyList()
+                    null
                 }
                 numRow.addView(
                     buildTextKey(
                         label = primary,
-                        hint = null,
+                        hint = directShiftAlt,
                         keyId = null,
                         isSpecial = true,
                         colors = colors,
-                        longPressOptions = lpOptions,
+                        directShiftChar = directShiftAlt,
+                        comboPopupOptions = emptyList(),
                         onTap = {
                             listener?.onCommitText(primary)
                             afterCharacterTap()
                         }
                     ),
-                    LayoutParams(0, keyHeightPx, 1f).apply {
-                        if (i < 9) marginEnd = keySpacingPx
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (i < 9) marginEnd = spacingPx
                     }
                 )
             }
-            keysContainer.addView(numRow)
+            root.addView(numRow, weightedRowParams(spacingPx))
         }
 
-        // 3 Alpha / Symbol Rows
-        Bijoy52Mapping.ALL_ROWS.forEachIndexed { rowIndex, rowCodes ->
+        ProbhatBanglaLayout.ALL_ROWS.forEachIndexed { rowIndex, rowCodes ->
             val padPx = if (rowIndex == 1) dp(16) else 0
-            val rowLayout = createRowLayout(keySpacingPx, horizontalPaddingPx = padPx)
+            val rowLayout = createRowLayout(spacingPx, horizontalPaddingPx = padPx)
 
             if (rowIndex == 2) {
-                val shiftBg = when (shiftState) {
-                    ShiftState.OFF -> colors.specialBg
-                    ShiftState.ON -> colors.activeBlue
-                    ShiftState.CAPS_LOCK -> colors.accent
-                }
-                val shiftIcon = if (shiftState == ShiftState.CAPS_LOCK) {
-                    R.drawable.ic_shift_filled
-                } else {
-                    R.drawable.ic_shift
-                }
-                val shiftTint = if (shiftState == ShiftState.CAPS_LOCK) Color.BLACK else colors.text
-                rowLayout.addView(
-                    buildIconKey(
-                        iconRes = shiftIcon,
-                        iconTint = shiftTint,
-                        bgColor = shiftBg,
-                        colors = colors,
-                        contentDescription = "Shift",
-                        onTap = { toggleShift() },
-                        onLongPressAction = {
-                            if (!symbolMode && settings.capsLockEnabled) {
-                                shiftState = if (shiftState == ShiftState.CAPS_LOCK) {
-                                    ShiftState.OFF
-                                } else {
-                                    ShiftState.CAPS_LOCK
-                                }
-                                render()
-                            }
-                        }
-                    ),
-                    LayoutParams(0, keyHeightPx, 1.5f).apply {
-                        marginEnd = keySpacingPx
-                    }
-                )
+                rowLayout.addView(buildShiftKey(colors), LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply {
+                    marginEnd = spacingPx
+                })
             }
 
             rowCodes.forEachIndexed { colIndex, code ->
-                val view = if (symbolMode) {
-                    val normalChar = SymbolLayout.NORMAL_ROWS[rowIndex][colIndex]
-                    val shiftChar = SymbolLayout.SHIFT_ROWS[rowIndex][colIndex]
-                    val current = if (shifted) shiftChar else normalChar
-                    val hint = if (shifted) normalChar else shiftChar
-                    val lpOptions = SymbolLayout.longPressOptionsFor(
-                        symbol = current,
-                        oppositeLayerSymbol = hint,
-                        includeDevCombos = settings.developerCombosEnabled,
-                        includePairs = settings.bracketPairMode != BracketPairMode.OFF,
-                        isShiftLayer = shifted
-                    )
-                    buildTextKey(
-                        label = current,
-                        hint = hint,
-                        keyId = null,
-                        isSpecial = false,
-                        colors = colors,
-                        longPressOptions = lpOptions,
-                        onTap = {
-                            listener?.onCommitText(current)
-                        }
-                    )
-                } else if (language == KeyboardLanguage.BENGALI) {
-                    val mapping = Bijoy52Mapping.KEYS.getValue(code)
+                val view = if (language == KeyboardLanguage.BENGALI) {
+                    val mapping = ProbhatBanglaLayout.KEYS.getValue(code)
                     val rawChar = if (shifted) mapping.shift else mapping.base
                     val rawHint = if (shifted) mapping.base else mapping.shift
-                    val lpList = buildList {
-                        add(LongPressOption.Text(rawHint, Bijoy52Mapping.displayLabel(rawHint)))
-                        mapping.longPress.forEach { lp ->
-                            add(LongPressOption.Text(lp, Bijoy52Mapping.displayLabel(lp)))
-                        }
-                    }.distinctBy { (it as LongPressOption.Text).text }
-                        .filter { (it as LongPressOption.Text).text != rawChar }
-
                     buildTextKey(
-                        label = Bijoy52Mapping.displayLabel(rawChar),
-                        hint = Bijoy52Mapping.displayLabel(rawHint),
+                        label = ProbhatBanglaLayout.displayLabel(rawChar),
+                        hint = ProbhatBanglaLayout.displayLabel(rawHint),
                         keyId = if (settings.showKeyIds) mapping.id else null,
                         isSpecial = false,
                         colors = colors,
-                        longPressOptions = lpList,
+                        directShiftChar = rawHint,
+                        comboPopupOptions = emptyList(),
                         onTap = {
                             listener?.onCommitText(rawChar)
                             afterCharacterTap()
@@ -398,23 +617,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     val upper = lower.uppercase()
                     val current = if (shifted) upper else lower
                     val hint = if (shifted) lower else upper
-                    val variants = EnglishLayout.LONG_PRESS_VARIANTS[lower].orEmpty()
-                    val lpList = buildList {
-                        add(LongPressOption.Text(hint))
-                        variants.forEach { v ->
-                            val value = if (shifted) v.uppercase() else v
-                            add(LongPressOption.Text(value))
-                        }
-                    }.distinctBy { (it as LongPressOption.Text).text }
-                        .filter { (it as LongPressOption.Text).text != current }
-
                     buildTextKey(
                         label = current,
                         hint = hint,
                         keyId = if (settings.showKeyIds) lower else null,
                         isSpecial = false,
                         colors = colors,
-                        longPressOptions = lpList,
+                        directShiftChar = hint,
+                        comboPopupOptions = emptyList(),
                         onTap = {
                             listener?.onCommitText(current)
                             afterCharacterTap()
@@ -424,9 +634,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
                 rowLayout.addView(
                     view,
-                    LayoutParams(0, keyHeightPx, 1f).apply {
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
                         if (colIndex < rowCodes.lastIndex || rowIndex == 2) {
-                            marginEnd = keySpacingPx
+                            marginEnd = spacingPx
                         }
                     }
                 )
@@ -434,29 +644,552 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
             if (rowIndex == 2) {
                 rowLayout.addView(
-                    buildIconKey(
-                        iconRes = R.drawable.ic_backspace,
-                        iconTint = colors.text,
-                        bgColor = colors.specialBg,
-                        colors = colors,
-                        contentDescription = "Backspace",
-                        repeatOnHold = true,
-                        onTap = { listener?.onBackspace() }
-                    ),
-                    LayoutParams(0, keyHeightPx, 1.5f)
+                    buildBackspaceKey(colors),
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f)
                 )
             }
 
-            keysContainer.addView(rowLayout)
+            root.addView(rowLayout, weightedRowParams(spacingPx))
         }
 
-        // Bottom Row
-        val bottomRow = createRowLayout(keySpacingPx, horizontalPaddingPx = 0)
+        root.addView(buildBottomRow(colors, inSymbolMode = false), weightedRowParams(0))
+        displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun renderGeneralSymbolKeyboard(colors: ThemeColors) {
+        val root = LinearLayout(context).apply { orientation = VERTICAL }
+        val spacingPx = dp(settings.keySpacingDp)
+        val shifted = shiftState != ShiftState.OFF
+
+        if (settings.numberRowEnabled) {
+            val numRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+            for (i in 0 until 10) {
+                val digit = if (language == KeyboardLanguage.BENGALI) {
+                    ProbhatBanglaLayout.BENGALI_DIGITS[i]
+                } else {
+                    EnglishLayout.DIGITS_NORMAL[i]
+                }
+                numRow.addView(
+                    buildTextKey(
+                        label = digit,
+                        hint = null,
+                        keyId = null,
+                        isSpecial = true,
+                        colors = colors,
+                        directShiftChar = null,
+                        comboPopupOptions = emptyList(),
+                        textSizeOverrideSp = settings.symbolSizeSp.toFloat(),
+                        onTap = { listener?.onCommitText(digit) }
+                    ),
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (i < 9) marginEnd = spacingPx
+                    }
+                )
+            }
+            root.addView(numRow, weightedRowParams(spacingPx))
+        }
+
+        SymbolLayout.NORMAL_ROWS.forEachIndexed { rowIndex, rowSymbols ->
+            val padPx = if (rowIndex == 1) dp(16) else 0
+            val rowLayout = createRowLayout(spacingPx, horizontalPaddingPx = padPx)
+
+            if (rowIndex == 2) {
+                rowLayout.addView(buildShiftKey(colors), LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply {
+                    marginEnd = spacingPx
+                })
+            }
+
+            rowSymbols.forEachIndexed { colIndex, normalChar ->
+                val shiftChar = SymbolLayout.SHIFT_ROWS[rowIndex][colIndex]
+                val current = if (shifted) shiftChar else normalChar
+                val hint = if (shifted) normalChar else shiftChar
+
+                val allOptions = SymbolLayout.longPressOptionsFor(
+                    symbol = current,
+                    oppositeLayerSymbol = hint,
+                    includeDevCombos = settings.developerCombosEnabled,
+                    includePairs = settings.bracketPairMode != BracketPairMode.OFF,
+                    isShiftLayer = shifted
+                )
+
+                val hasPopupOptions = allOptions.size > 1 || allOptions.any { it is LongPressOption.Pair }
+                val comboPopup = if (hasPopupOptions) allOptions else emptyList()
+                val directShiftFallback = if (comboPopup.isEmpty()) hint else null
+
+                rowLayout.addView(
+                    buildTextKey(
+                        label = current,
+                        hint = hint,
+                        keyId = null,
+                        isSpecial = false,
+                        colors = colors,
+                        directShiftChar = directShiftFallback,
+                        comboPopupOptions = comboPopup,
+                        textSizeOverrideSp = settings.symbolSizeSp.toFloat(),
+                        onTap = { listener?.onCommitSymbol(current) }
+                    ),
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                        if (colIndex < rowSymbols.lastIndex || rowIndex == 2) {
+                            marginEnd = spacingPx
+                        }
+                    }
+                )
+            }
+
+            if (rowIndex == 2) {
+                rowLayout.addView(
+                    buildBackspaceKey(colors),
+                    LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f)
+                )
+            }
+
+            root.addView(rowLayout, weightedRowParams(spacingPx))
+        }
+
+        root.addView(buildBottomRow(colors, inSymbolMode = true), weightedRowParams(0))
+        displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun renderCategorySymbolPanel(colors: ThemeColors) {
+        val root = LinearLayout(context).apply { orientation = VERTICAL }
+        val spacingPx = dp(settings.keySpacingDp)
+        val items = SymbolLayout.itemsForCategory(activeSymbolCategory, settings.recentSymbols)
+
+        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
+        val content = LinearLayout(context).apply { orientation = VERTICAL }
+
+        if (items.isEmpty()) {
+            val emptyTv = TextView(context).apply {
+                text = context.getString(R.string.recent_symbols_empty)
+                setTextColor(colors.muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                gravity = Gravity.CENTER
+                setPadding(dp(16), dp(28), dp(16), dp(28))
+            }
+            content.addView(emptyTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        } else {
+            val columns = when (activeSymbolCategory) {
+                SymbolCategory.BANGLA, SymbolCategory.GREEK, SymbolCategory.CURRENCY -> 7
+                SymbolCategory.MATH -> 8
+                else -> 6
+            }
+            val rows = items.chunked(columns)
+            rows.forEachIndexed { rIdx, rowItems ->
+                val row = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+                rowItems.forEachIndexed { cIdx, item ->
+                    val isTextLabel = item.label.length > 2
+                    val btn = buildTextKey(
+                        label = item.label,
+                        hint = null,
+                        keyId = null,
+                        isSpecial = false,
+                        colors = colors,
+                        directShiftChar = null,
+                        comboPopupOptions = emptyList(),
+                        textSizeOverrideSp = if (isTextLabel) 11f else settings.symbolSizeSp.toFloat(),
+                        onTap = { listener?.onExtraSymbolSelected(item) }
+                    )
+                    row.addView(
+                        btn,
+                        LayoutParams(0, dp(settings.keyHeightDp), 1f).apply {
+                            if (cIdx < rowItems.lastIndex) marginEnd = spacingPx
+                        }
+                    )
+                }
+                content.addView(
+                    row,
+                    LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                        if (rIdx < rows.lastIndex) bottomMargin = spacingPx
+                    }
+                )
+            }
+        }
+
+        scroll.addView(content)
+        root.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = spacingPx
+        })
+        root.addView(
+            buildBottomRow(colors, inSymbolMode = true),
+            LayoutParams(LayoutParams.MATCH_PARENT, dp(settings.keyHeightDp))
+        )
+        displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun renderClipboardPanel(colors: ThemeColors) {
+        val root = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = roundedDrawable(colors.panelBg, 10)
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+        }
+        val spacingPx = dp(settings.keySpacingDp)
+
+        val header = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        header.addView(
+            buildPanelNavButton(
+                label = if (language == KeyboardLanguage.BENGALI) "কখ" else "ABC",
+                colors = colors,
+                onClick = {
+                    displayMode = DisplayPanelMode.NORMAL
+                    render()
+                }
+            ),
+            LayoutParams(LayoutParams.WRAP_CONTENT, dp(32)).apply { marginEnd = dp(6) }
+        )
+        header.addView(
+            buildPanelNavButton(
+                label = "Editing",
+                colors = colors,
+                onClick = {
+                    displayMode = DisplayPanelMode.EDITING
+                    render()
+                }
+            ),
+            LayoutParams(LayoutParams.WRAP_CONTENT, dp(32))
+        )
+        header.addView(View(context), LayoutParams(0, 1, 1f))
+        if (!isSensitiveField && clipboardEntries.any { !it.isPinned }) {
+            header.addView(
+                buildPanelNavButton(
+                    label = "Clear",
+                    colors = colors,
+                    onClick = { listener?.onClearUnpinnedClipboard() }
+                ),
+                LayoutParams(LayoutParams.WRAP_CONTENT, dp(32))
+            )
+        }
+        root.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = spacingPx
+        })
+
+        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = true }
+        val list = LinearLayout(context).apply { orientation = VERTICAL }
+
+        when {
+            isSensitiveField -> {
+                list.addView(buildEmptyMessage(context.getString(R.string.clipboard_sensitive_hidden), colors))
+            }
+            clipboardEntries.isEmpty() -> {
+                list.addView(buildEmptyMessage(context.getString(R.string.clipboard_empty), colors))
+            }
+            else -> {
+                clipboardEntries.forEachIndexed { idx, entry ->
+                    val card = LinearLayout(context).apply {
+                        orientation = HORIZONTAL
+                        gravity = Gravity.CENTER_VERTICAL
+                        setPadding(dp(10), dp(8), dp(6), dp(8))
+                        background = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
+                    }
+                    val tv = TextView(context).apply {
+                        text = entry.text
+                        setTextColor(colors.text)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                        maxLines = 2
+                        ellipsize = TextUtils.TruncateAt.END
+                        setOnClickListener {
+                            performKeyFeedback(this)
+                            listener?.onPasteClipboardItem(entry)
+                        }
+                    }
+                    card.addView(tv, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+                    val pinBtn = FrameLayout(context).apply {
+                        setPadding(dp(6), dp(4), dp(6), dp(4))
+                        setOnClickListener {
+                            performKeyFeedback(this)
+                            listener?.onTogglePinClipboardItem(entry)
+                        }
+                    }
+                    pinBtn.addView(ImageView(context).apply {
+                        setImageResource(R.drawable.ic_pin)
+                        setColorFilter(if (entry.isPinned) colors.accent else colors.muted)
+                    }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                    card.addView(pinBtn, LayoutParams(dp(34), dp(34)))
+
+                    val delBtn = FrameLayout(context).apply {
+                        setPadding(dp(6), dp(4), dp(6), dp(4))
+                        setOnClickListener {
+                            performKeyFeedback(this)
+                            listener?.onDeleteClipboardItem(entry)
+                        }
+                    }
+                    delBtn.addView(ImageView(context).apply {
+                        setImageResource(R.drawable.ic_delete)
+                        setColorFilter(colors.muted)
+                    }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                    card.addView(delBtn, LayoutParams(dp(34), dp(34)))
+
+                    list.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                        if (idx < clipboardEntries.lastIndex) bottomMargin = dp(4)
+                    })
+                }
+            }
+        }
+
+        scroll.addView(list)
+        root.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
+        displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun renderEmojiPanel(colors: ThemeColors) {
+        val root = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = roundedDrawable(colors.panelBg, 10)
+            setPadding(dp(4), dp(4), dp(4), dp(4))
+        }
+        val spacingPx = dp(settings.keySpacingDp)
+
+        val tabScroll = HorizontalScrollView(context).apply { isHorizontalScrollBarEnabled = false }
+        val tabRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        EmojiCatalog.CATEGORIES.forEachIndexed { idx, cat ->
+            val selected = idx == activeEmojiCategoryIndex
+            val tab = TextView(context).apply {
+                text = cat.title
+                setTextColor(if (selected) Color.WHITE else colors.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = roundedDrawable(if (selected) colors.activeBlue else colors.specialBg, 7)
+                setOnClickListener {
+                    performKeyFeedback(this)
+                    activeEmojiCategoryIndex = idx
+                    renderDisplayArea(colors)
+                }
+            }
+            tabRow.addView(tab, LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)).apply {
+                if (idx < EmojiCatalog.CATEGORIES.lastIndex) marginEnd = dp(4)
+            })
+        }
+        tabScroll.addView(tabRow)
+        root.addView(tabScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+            bottomMargin = dp(4)
+        })
+
+        val currentCategory = EmojiCatalog.CATEGORIES[activeEmojiCategoryIndex]
+        val emojis = if (currentCategory.id == "recent") {
+            settings.recentEmojis
+        } else {
+            currentCategory.emojis
+        }
+
+        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
+        val grid = LinearLayout(context).apply { orientation = VERTICAL }
+
+        if (emojis.isEmpty()) {
+            grid.addView(buildEmptyMessage(context.getString(R.string.recent_emojis_empty), colors))
+        } else {
+            val rows = emojis.chunked(8)
+            rows.forEachIndexed { rIdx, rowItems ->
+                val row = createRowLayout(dp(3), horizontalPaddingPx = 0)
+                rowItems.forEachIndexed { cIdx, emoji ->
+                    val cell = TextView(context).apply {
+                        text = emoji
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
+                        gravity = Gravity.CENTER
+                        background = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
+                        setOnClickListener {
+                            performKeyFeedback(this)
+                            listener?.onEmojiSelected(emoji)
+                        }
+                    }
+                    row.addView(cell, LayoutParams(0, dp(38), 1f).apply {
+                        if (cIdx < rowItems.lastIndex) marginEnd = dp(3)
+                    })
+                }
+                grid.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
+                    if (rIdx < rows.lastIndex) bottomMargin = dp(3)
+                })
+            }
+        }
+        scroll.addView(grid)
+        root.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = dp(4)
+        })
+
+        val bottomBar = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        bottomBar.addView(
+            buildTextKey(
+                label = if (language == KeyboardLanguage.BENGALI) "কখ" else "ABC",
+                hint = null,
+                keyId = null,
+                isSpecial = true,
+                colors = colors,
+                directShiftChar = null,
+                comboPopupOptions = emptyList(),
+                textSizeOverrideSp = 14f,
+                onTap = {
+                    displayMode = DisplayPanelMode.NORMAL
+                    render()
+                }
+            ),
+            LayoutParams(0, dp(38), 1.5f).apply { marginEnd = spacingPx }
+        )
+        bottomBar.addView(
+            buildSpaceKey(
+                label = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "English",
+                colors = colors,
+                onTap = { listener?.onCommitText(" ") },
+                onHorizontalSwipe = {
+                    if (settings.spaceSwipeLanguageSwitch) switchLanguage()
+                }
+            ),
+            LayoutParams(0, dp(38), 5f).apply { marginEnd = spacingPx }
+        )
+        bottomBar.addView(
+            buildBackspaceKey(colors),
+            LayoutParams(0, dp(38), 1.5f)
+        )
+        root.addView(bottomBar, LayoutParams(LayoutParams.MATCH_PARENT, dp(38)))
+        displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun renderEditingPanel(colors: ThemeColors) {
+        val root = LinearLayout(context).apply {
+            orientation = VERTICAL
+            background = roundedDrawable(colors.panelBg, 10)
+            setPadding(dp(4), dp(6), dp(4), dp(4))
+        }
+        val spacingPx = dp(settings.keySpacingDp)
+
+        val rows = listOf(
+            listOf(EditingAction.SELECT_ALL, EditingAction.CUT, EditingAction.COPY, EditingAction.PASTE),
+            listOf(EditingAction.UNDO, EditingAction.REDO, EditingAction.LEFT, EditingAction.RIGHT),
+            listOf(EditingAction.UP, EditingAction.DOWN, EditingAction.HOME, EditingAction.END)
+        )
+
+        rows.forEach { rowActions ->
+            val row = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+            rowActions.forEachIndexed { idx, action ->
+                val btn = buildTextKey(
+                    label = action.label,
+                    hint = null,
+                    keyId = null,
+                    isSpecial = false,
+                    colors = colors,
+                    directShiftChar = null,
+                    comboPopupOptions = emptyList(),
+                    textSizeOverrideSp = 13f,
+                    onTap = { listener?.onEditingAction(action) }
+                )
+                row.addView(btn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (idx < rowActions.lastIndex) marginEnd = spacingPx
+                })
+            }
+            root.addView(row, weightedRowParams(spacingPx))
+        }
+
+        val bottomBar = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+        bottomBar.addView(
+            buildTextKey(
+                label = if (language == KeyboardLanguage.BENGALI) "কখ" else "ABC",
+                hint = null,
+                keyId = null,
+                isSpecial = true,
+                colors = colors,
+                directShiftChar = null,
+                comboPopupOptions = emptyList(),
+                textSizeOverrideSp = 14f,
+                onTap = {
+                    displayMode = DisplayPanelMode.NORMAL
+                    render()
+                }
+            ),
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply { marginEnd = spacingPx }
+        )
+        bottomBar.addView(
+            buildSpaceKey(
+                label = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "English",
+                colors = colors,
+                onTap = { listener?.onCommitText(" ") },
+                onHorizontalSwipe = {
+                    if (settings.spaceSwipeLanguageSwitch) switchLanguage()
+                }
+            ),
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 4.5f).apply { marginEnd = spacingPx }
+        )
+        bottomBar.addView(
+            buildBackspaceKey(colors),
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply { marginEnd = spacingPx }
+        )
+        bottomBar.addView(
+            buildIconKey(
+                iconRes = R.drawable.ic_enter,
+                iconTint = colors.text,
+                bgColor = colors.specialBg,
+                colors = colors,
+                contentDescription = "Enter",
+                onTap = { listener?.onEnter() }
+            ),
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f)
+        )
+        root.addView(bottomBar, weightedRowParams(0))
+        displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    // ========== SHARED KEY & ROW BUILDERS ==========
+
+    private fun buildShiftKey(colors: ThemeColors): View {
+        val shiftBg = when (shiftState) {
+            ShiftState.OFF -> colors.specialBg
+            ShiftState.ON -> colors.activeBlue
+            ShiftState.CAPS_LOCK -> colors.accent
+        }
+        val shiftIcon = if (shiftState == ShiftState.CAPS_LOCK) {
+            R.drawable.ic_shift_filled
+        } else {
+            R.drawable.ic_shift
+        }
+        val shiftTint = if (shiftState == ShiftState.CAPS_LOCK) Color.BLACK else colors.text
+        return buildIconKey(
+            iconRes = shiftIcon,
+            iconTint = shiftTint,
+            bgColor = shiftBg,
+            colors = colors,
+            contentDescription = "Shift",
+            onTap = { toggleShift() },
+            onLongPressAction = {
+                if (displayMode != DisplayPanelMode.SYMBOL && settings.capsLockEnabled) {
+                    shiftState = if (shiftState == ShiftState.CAPS_LOCK) {
+                        ShiftState.OFF
+                    } else {
+                        ShiftState.CAPS_LOCK
+                    }
+                    render()
+                }
+            }
+        )
+    }
+
+    private fun buildBackspaceKey(colors: ThemeColors): View {
+        return buildIconKey(
+            iconRes = R.drawable.ic_backspace,
+            iconTint = colors.text,
+            bgColor = colors.specialBg,
+            colors = colors,
+            contentDescription = "Backspace",
+            repeatOnHold = true,
+            isDeleteSound = true,
+            onTap = { listener?.onBackspace() }
+        )
+    }
+
+    private fun buildBottomRow(colors: ThemeColors, inSymbolMode: Boolean): LinearLayout {
+        val spacingPx = dp(settings.keySpacingDp)
+        val bottomRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
         val symToggleLabel = when {
-            symbolMode && language == KeyboardLanguage.BENGALI -> "কখ"
-            symbolMode -> "ABC"
+            inSymbolMode && language == KeyboardLanguage.BENGALI -> "কখ"
+            inSymbolMode -> "ABC"
             else -> "?১২৩"
         }
+
         bottomRow.addView(
             buildTextKey(
                 label = symToggleLabel,
@@ -464,15 +1197,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 keyId = null,
                 isSpecial = true,
                 colors = colors,
-                longPressOptions = emptyList(),
+                directShiftChar = null,
+                comboPopupOptions = emptyList(),
                 textSizeOverrideSp = 14f,
                 onTap = {
-                    symbolMode = !symbolMode
+                    if (inSymbolMode) {
+                        displayMode = DisplayPanelMode.NORMAL
+                    } else {
+                        displayMode = DisplayPanelMode.SYMBOL
+                        activeSymbolCategory = if (settings.rememberLastSymbolCategory) {
+                            settings.lastSymbolCategory
+                        } else {
+                            SymbolCategory.RECENT
+                        }
+                    }
                     shiftState = ShiftState.OFF
                     render()
                 }
             ),
-            LayoutParams(0, keyHeightPx, 1.5f).apply { marginEnd = keySpacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply { marginEnd = spacingPx }
         )
 
         if (settings.languageKeyEnabled) {
@@ -485,7 +1228,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     contentDescription = "Switch Language",
                     onTap = { switchLanguage() }
                 ),
-                LayoutParams(0, keyHeightPx, 1f).apply { marginEnd = keySpacingPx }
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
             )
         }
 
@@ -496,10 +1239,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 keyId = null,
                 isSpecial = true,
                 colors = colors,
-                longPressOptions = emptyList(),
+                directShiftChar = null,
+                comboPopupOptions = emptyList(),
                 onTap = { listener?.onCommitText(",") }
             ),
-            LayoutParams(0, keyHeightPx, 1f).apply { marginEnd = keySpacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
         )
 
         val spaceLabel = if (language == KeyboardLanguage.BENGALI) "প্রভাত ফেরী" else "English"
@@ -514,21 +1258,24 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     }
                 }
             ),
-            LayoutParams(0, keyHeightPx, 4.5f).apply { marginEnd = keySpacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, if (settings.languageKeyEnabled) 4.5f else 5.5f)
+                .apply { marginEnd = spacingPx }
         )
 
-        val periodChar = if (language == KeyboardLanguage.BENGALI && !symbolMode) "।" else "."
+        val periodChar = if (language == KeyboardLanguage.BENGALI && !inSymbolMode) "।" else "."
+        val periodAlt = if (periodChar == "।") "." else "।"
         bottomRow.addView(
             buildTextKey(
                 label = periodChar,
-                hint = if (periodChar == "।") "." else "।",
+                hint = periodAlt,
                 keyId = null,
                 isSpecial = true,
                 colors = colors,
-                longPressOptions = listOf(LongPressOption.Text(if (periodChar == "।") "." else "।")),
+                directShiftChar = periodAlt,
+                comboPopupOptions = emptyList(),
                 onTap = { listener?.onCommitText(periodChar) }
             ),
-            LayoutParams(0, keyHeightPx, 1f).apply { marginEnd = keySpacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
         )
 
         bottomRow.addView(
@@ -538,12 +1285,19 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 bgColor = colors.specialBg,
                 colors = colors,
                 contentDescription = "Enter",
+                isEnterSound = true,
                 onTap = { listener?.onEnter() }
             ),
-            LayoutParams(0, keyHeightPx, 1.5f)
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f)
         )
 
-        keysContainer.addView(bottomRow)
+        return bottomRow
+    }
+
+    private fun weightedRowParams(bottomMarginPx: Int): LayoutParams {
+        return LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+            bottomMargin = bottomMarginPx
+        }
     }
 
     private fun createRowLayout(keySpacingPx: Int, horizontalPaddingPx: Int): LinearLayout {
@@ -563,12 +1317,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         keyId: String?,
         isSpecial: Boolean,
         colors: ThemeColors,
-        longPressOptions: List<LongPressOption>,
+        directShiftChar: String?,
+        comboPopupOptions: List<LongPressOption>,
         textSizeOverrideSp: Float? = null,
         onTap: () -> Unit
     ): View {
         val baseColor = if (isSpecial) colors.specialBg else colors.keyBg
-        val container = android.widget.FrameLayout(context).apply {
+        val padPx = dp(settings.keyPaddingDp)
+        val container = FrameLayout(context).apply {
+            setPadding(padPx, padPx, padPx, padPx)
             background = roundedDrawable(baseColor, settings.cornerRadiusDp)
         }
 
@@ -577,35 +1334,32 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             setTextColor(colors.text)
             setTextSize(
                 TypedValue.COMPLEX_UNIT_SP,
-                textSizeOverrideSp ?: if (isSpecial) 16f else settings.fontSizeSp.toFloat()
+                textSizeOverrideSp ?: if (isSpecial) 15f else settings.fontSizeSp.toFloat()
             )
             gravity = Gravity.CENTER
             includeFontPadding = false
         }
         container.addView(
             mainText,
-            android.widget.FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                LayoutParams.MATCH_PARENT
-            )
+            FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
 
         if (!hint.isNullOrEmpty()) {
             val hintView = TextView(context).apply {
                 text = hint
                 setTextColor(colors.muted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.keyHintSizeSp.toFloat())
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                 includeFontPadding = false
             }
             container.addView(
                 hintView,
-                android.widget.FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT,
                     LayoutParams.WRAP_CONTENT,
                     Gravity.TOP or Gravity.END
                 ).apply {
-                    topMargin = dp(2)
-                    marginEnd = dp(4)
+                    topMargin = dp(1)
+                    marginEnd = dp(3)
                 }
             )
         }
@@ -619,13 +1373,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             }
             container.addView(
                 idView,
-                android.widget.FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams(
                     LayoutParams.WRAP_CONTENT,
                     LayoutParams.WRAP_CONTENT,
                     Gravity.BOTTOM or Gravity.START
                 ).apply {
-                    bottomMargin = dp(1)
-                    marginStart = dp(4)
+                    marginStart = dp(3)
                 }
             )
         }
@@ -635,7 +1388,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             normalBg = baseColor,
             pressedBg = colors.activeBlue,
             repeatOnHold = false,
-            longPressOptions = longPressOptions,
+            directShiftChar = directShiftChar,
+            comboPopupOptions = comboPopupOptions,
             colors = colors,
             onTap = onTap
         )
@@ -649,10 +1403,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         colors: ThemeColors,
         contentDescription: String,
         repeatOnHold: Boolean = false,
+        isDeleteSound: Boolean = false,
+        isEnterSound: Boolean = false,
         onLongPressAction: (() -> Unit)? = null,
         onTap: () -> Unit
     ): View {
-        val container = android.widget.FrameLayout(context).apply {
+        val container = FrameLayout(context).apply {
             background = roundedDrawable(bgColor, settings.cornerRadiusDp)
             this.contentDescription = contentDescription
         }
@@ -660,18 +1416,18 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             setImageResource(iconRes)
             setColorFilter(iconTint)
         }
-        container.addView(
-            icon,
-            android.widget.FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER)
-        )
+        container.addView(icon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
 
         attachKeyTouchHandler(
             view = container,
             normalBg = bgColor,
             pressedBg = colors.activeBlue,
             repeatOnHold = repeatOnHold,
-            longPressOptions = emptyList(),
+            directShiftChar = null,
+            comboPopupOptions = emptyList(),
             colors = colors,
+            isDeleteSound = isDeleteSound,
+            isEnterSound = isEnterSound,
             onLongPressAction = onLongPressAction,
             onTap = onTap
         )
@@ -684,7 +1440,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         onTap: () -> Unit,
         onHorizontalSwipe: () -> Unit
     ): View {
-        val container = android.widget.FrameLayout(context).apply {
+        val container = FrameLayout(context).apply {
             background = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
         }
         val tv = TextView(context).apply {
@@ -693,13 +1449,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
         }
-        container.addView(
-            tv,
-            android.widget.FrameLayout.LayoutParams(
-                LayoutParams.MATCH_PARENT,
-                LayoutParams.MATCH_PARENT
-            )
-        )
+        container.addView(tv, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
         var downX = 0f
         var swiped = false
@@ -712,7 +1462,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     downX = event.x
                     swiped = false
                     v.background = roundedDrawable(colors.activeBlue, settings.cornerRadiusDp)
-                    performHapticIfEnabled(v)
+                    performKeyFeedback(v, AudioManager.FX_KEYPRESS_SPACEBAR)
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -744,29 +1494,44 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         normalBg: Int,
         pressedBg: Int,
         repeatOnHold: Boolean,
-        longPressOptions: List<LongPressOption>,
+        directShiftChar: String?,
+        comboPopupOptions: List<LongPressOption>,
         colors: ThemeColors,
+        isDeleteSound: Boolean = false,
+        isEnterSound: Boolean = false,
         onLongPressAction: (() -> Unit)? = null,
         onTap: () -> Unit
     ) {
         var longPressFired = false
+        var pointerCancelled = false
         var downX = 0f
         var downY = 0f
         val cancelSlop = dp(24)
 
+        val hasComboPopup = comboPopupOptions.isNotEmpty()
+        val hasDirectShift = !hasComboPopup && !directShiftChar.isNullOrEmpty() && settings.directShiftLongPressEnabled
+        val canLongPress = onLongPressAction != null || hasComboPopup || hasDirectShift
+
         val longPressRunnable = Runnable {
+            if (pointerCancelled) return@Runnable
             longPressFired = true
-            if (onLongPressAction != null) {
-                performHapticIfEnabled(view)
-                onLongPressAction()
-            } else if (settings.longPressEnabled && longPressOptions.isNotEmpty()) {
-                performHapticIfEnabled(view)
-                showLongPressPopup(view, longPressOptions, colors)
+            performKeyFeedback(view)
+            when {
+                onLongPressAction != null -> onLongPressAction()
+                hasComboPopup -> showDeveloperComboPopup(view, comboPopupOptions, colors)
+                hasDirectShift && directShiftChar != null -> {
+                    if (displayMode == DisplayPanelMode.SYMBOL) {
+                        listener?.onCommitSymbol(directShiftChar)
+                    } else {
+                        listener?.onCommitText(directShiftChar)
+                    }
+                }
             }
         }
 
         val repeatRunnable = object : Runnable {
             override fun run() {
+                if (pointerCancelled) return
                 onTap()
                 handler.postDelayed(this, 70L)
             }
@@ -777,23 +1542,35 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 MotionEvent.ACTION_DOWN -> {
                     dismissPopups()
                     longPressFired = false
+                    pointerCancelled = false
                     downX = event.x
                     downY = event.y
                     v.background = roundedDrawable(pressedBg, settings.cornerRadiusDp)
-                    performHapticIfEnabled(v)
+                    val soundType = when {
+                        isDeleteSound -> AudioManager.FX_KEYPRESS_DELETE
+                        isEnterSound -> AudioManager.FX_KEYPRESS_RETURN
+                        else -> AudioManager.FX_KEYPRESS_STANDARD
+                    }
+                    performKeyFeedback(v, soundType)
 
                     if (repeatOnHold) {
                         onTap()
                         handler.postDelayed(repeatRunnable, 400L)
-                    } else if (onLongPressAction != null || (settings.longPressEnabled && longPressOptions.isNotEmpty())) {
+                    } else if (canLongPress) {
                         handler.postDelayed(longPressRunnable, settings.longPressDelayMs.toLong())
                     }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (abs(event.x - downX) > cancelSlop || abs(event.y - downY) > cancelSlop) {
-                        handler.removeCallbacks(longPressRunnable)
-                        handler.removeCallbacks(repeatRunnable)
+                    if (!pointerCancelled) {
+                        val movedFar = abs(event.x - downX) > cancelSlop || abs(event.y - downY) > cancelSlop
+                        val leftBounds = event.x < 0 || event.x > v.width || event.y < 0 || event.y > v.height
+                        if (movedFar || leftBounds) {
+                            pointerCancelled = true
+                            handler.removeCallbacks(longPressRunnable)
+                            handler.removeCallbacks(repeatRunnable)
+                            v.background = roundedDrawable(normalBg, settings.cornerRadiusDp)
+                        }
                     }
                     true
                 }
@@ -801,12 +1578,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     handler.removeCallbacks(longPressRunnable)
                     handler.removeCallbacks(repeatRunnable)
                     v.background = roundedDrawable(normalBg, settings.cornerRadiusDp)
-                    if (!repeatOnHold && !longPressFired) {
+                    if (!repeatOnHold && !longPressFired && !pointerCancelled) {
                         onTap()
                     }
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    pointerCancelled = true
                     handler.removeCallbacks(longPressRunnable)
                     handler.removeCallbacks(repeatRunnable)
                     v.background = roundedDrawable(normalBg, settings.cornerRadiusDp)
@@ -817,7 +1595,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun showLongPressPopup(
+    private fun showDeveloperComboPopup(
         anchor: View,
         options: List<LongPressOption>,
         colors: ThemeColors
@@ -846,16 +1624,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 setPadding(dp(10), 0, dp(10), 0)
                 background = roundedDrawable(colors.keyBg, 7)
                 setOnClickListener {
-                    performHapticIfEnabled(this)
+                    performKeyFeedback(this)
                     when (option) {
                         is LongPressOption.Text -> listener?.onCommitText(option.text)
                         is LongPressOption.Pair -> listener?.onCommitPair(option.open, option.close)
                     }
                     dismissPopups()
-                    if (shiftState == ShiftState.ON && !symbolMode) {
-                        shiftState = ShiftState.OFF
-                        render()
-                    }
                 }
             }
             row.addView(
@@ -892,8 +1666,33 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         activePopup = popup
     }
 
+    private fun buildPanelNavButton(label: String, colors: ThemeColors, onClick: () -> Unit): TextView {
+        return TextView(context).apply {
+            text = label
+            setTextColor(colors.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = roundedDrawable(colors.keyBg, 7)
+            setOnClickListener {
+                performKeyFeedback(this)
+                onClick()
+            }
+        }
+    }
+
+    private fun buildEmptyMessage(msg: String, colors: ThemeColors): TextView {
+        return TextView(context).apply {
+            text = msg
+            setTextColor(colors.muted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            gravity = Gravity.CENTER
+            setPadding(dp(16), dp(28), dp(16), dp(28))
+        }
+    }
+
     private fun toggleShift() {
-        shiftState = if (symbolMode) {
+        shiftState = if (displayMode == DisplayPanelMode.SYMBOL) {
             if (shiftState == ShiftState.OFF) ShiftState.ON else ShiftState.OFF
         } else {
             when (shiftState) {
@@ -906,7 +1705,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     private fun afterCharacterTap() {
-        if (settings.autoShiftReset && shiftState == ShiftState.ON && !symbolMode) {
+        if (settings.autoShiftReset && shiftState == ShiftState.ON && displayMode == DisplayPanelMode.NORMAL) {
             shiftState = ShiftState.OFF
             render()
         }
@@ -922,9 +1721,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         listener?.onLanguageChanged(next)
     }
 
-    private fun performHapticIfEnabled(view: View) {
+    private fun performKeyFeedback(
+        view: View,
+        soundEffect: Int = AudioManager.FX_KEYPRESS_STANDARD
+    ) {
         if (settings.hapticFeedbackEnabled) {
             view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        }
+        if (settings.keypressSoundEnabled) {
+            runCatching { audioManager?.playSoundEffect(soundEffect) }
         }
     }
 

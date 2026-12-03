@@ -3,11 +3,10 @@ package com.probhatferi.ime.layout
 import com.probhatferi.ime.data.BanglaKeyMapping
 
 /**
- * Bijoy 52 base layout with PROBHAT FERI special modifications kept separate.
- * Keys marked verified = false MUST be checked against the official Bijoy 52 Unicode chart
- * before finalizing Phase 2.
+ * PROBHAT FERI independent Bengali keyboard layout and key mapping definitions.
+ * Keys marked verified = false are flagged for ongoing review.
  */
-object Bijoy52Mapping {
+object ProbhatBanglaLayout {
 
     const val DOTTED_CIRCLE = "\u25CC"
     const val HASANTA = "\u09CD"
@@ -34,7 +33,7 @@ object Bijoy52Mapping {
             base = "ঁ",
             shift = "ঃ",
             verified = true,
-            note = "ঁ -> old রফলা key; ঃ -> old য-ফলা (Shift+Z)"
+            note = "ঁ (Base) / ঃ (Shift+Z)"
         ),
         "KeyA" to BanglaKeyMapping(
             code = "KeyA",
@@ -42,7 +41,7 @@ object Bijoy52Mapping {
             base = "ৃ",
             shift = "ৎ",
             verified = true,
-            note = "ৎ -> old রেফ key (Shift+A), standalone U+09CE"
+            note = "ৃ (Base) / ৎ standalone U+09CE (Shift+A)"
         ),
         "KeyG" to BanglaKeyMapping(
             code = "KeyG",
@@ -50,7 +49,7 @@ object Bijoy52Mapping {
             base = "্",
             shift = "।",
             verified = true,
-            note = "Danda stays Shift+G"
+            note = "্ (Base) / Danda । (Shift+G)"
         ),
         "KeyK" to BanglaKeyMapping(
             code = "KeyK",
@@ -101,13 +100,13 @@ object Bijoy52Mapping {
     )
 
     val UNVERIFIED_ITEMS: List<String> = listOf(
-        "KeyQ shift: ং (marked unverified in draft)",
-        "KeyW shift: য় (marked unverified in draft)",
-        "KeyP base/shift: ড় / ঢ় (marked unverified in draft)",
-        "KeyF shift: অ & long-press vowels আ ই ঈ উ ঊ ঋ এ ঐ ও ঔ (provisional)",
-        "KeyX base/shift: ও / ৗ (marked unverified in draft)",
-        "Bangla Number-row Shift layer: unverified",
-        "Physical keyboard Bangla punctuation keys ([ ] \\ ' ; , . /): not mapped yet"
+        "KeyQ shift: ং (needs review)",
+        "KeyW shift: য় (needs review)",
+        "KeyP base/shift: ড় / ঢ় (needs review)",
+        "KeyF shift: অ (needs review)",
+        "KeyX base/shift: ও / ৗ (needs review)",
+        "Bangla Number-row Shift layer: unmapped",
+        "Physical keyboard Bangla punctuation keys ([ ] \\ ' ; , . /): unmapped"
     )
 
     fun isCombiningMark(char: String): Boolean {

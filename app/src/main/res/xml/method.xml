@@ -5,7 +5,7 @@
 
     <subtype
         android:icon="@mipmap/ic_launcher"
-        android:imeSubtypeExtraValue="KeyboardLayoutSet=bijoy52"
+        android:imeSubtypeExtraValue="KeyboardLayoutSet=probhat_feri_bn"
         android:imeSubtypeLocale="bn_BD"
         android:imeSubtypeMode="keyboard"
         android:isAsciiCapable="false"
@@ -13,7 +13,7 @@
 
     <subtype
         android:icon="@mipmap/ic_launcher"
-        android:imeSubtypeExtraValue="KeyboardLayoutSet=qwerty"
+        android:imeSubtypeExtraValue="KeyboardLayoutSet=probhat_feri_en"
         android:imeSubtypeLocale="en_US"
         android:imeSubtypeMode="keyboard"
         android:isAsciiCapable="true"

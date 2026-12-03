@@ -1,6 +1,6 @@
 {
   "name": "প্রভাত ফেরী — PROBHAT FERI",
-  "description": "Complete Bengali Android Keyboard (IME) Application — Native Kotlin InputMethodService with Bijoy 52, Approved Symbol Layout, Long Press Popups, and GitHub Actions APK Build.",
+  "description": "Independent Bengali and English Android Keyboard (IME) Application — Native Kotlin InputMethodService with PROBHAT FERI layout, Direct Shift Long Press, Developer Combos, and GitHub Actions APK Build.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

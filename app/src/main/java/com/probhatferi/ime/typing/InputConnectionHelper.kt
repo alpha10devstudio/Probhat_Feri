@@ -5,11 +5,14 @@ import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
 import android.view.inputmethod.InputConnection
+import com.probhatferi.ime.data.BracketPairMode
+import com.probhatferi.ime.data.EditingAction
 import com.probhatferi.ime.data.KeyboardLanguage
+import com.probhatferi.ime.data.KeyboardSettings
 
 /**
  * Safe wrapper around Android InputConnection and EditorInfo.
- * Guards against null connections, sensitive fields, and invalid cursor states.
+ * Guards against null connections, sensitive fields, bracket pairing, and editing commands.
  */
 class InputConnectionHelper {
 
@@ -19,7 +22,19 @@ class InputConnectionHelper {
         val isEmailOrUrl: Boolean = false,
         val imeAction: Int = EditorInfo.IME_ACTION_NONE,
         val hasEnterAction: Boolean = false
+    ) {
+        val isSensitive: Boolean get() = isPassword || isNumberOrPhone || isEmailOrUrl
+    }
+
+    private val openPairs = mapOf(
+        "(" to ")",
+        "[" to "]",
+        "{" to "}",
+        "\"" to "\"",
+        "'" to "'",
+        "`" to "`"
     )
+    private val closeSet = setOf(")", "]", "}", "\"", "'", "`")
 
     fun inspectEditor(info: EditorInfo?): EditorProfile {
         if (info == null) return EditorProfile()
@@ -90,6 +105,49 @@ class InputConnectionHelper {
         }
     }
 
+    fun commitSymbolWithPairing(
+        ic: InputConnection?,
+        symbol: String,
+        settings: KeyboardSettings,
+        profile: EditorProfile
+    ): Boolean {
+        if (ic == null || symbol.isEmpty()) return false
+        if (settings.bracketPairMode != BracketPairMode.AUTO_PAIR || profile.isSensitive) {
+            return commitText(ic, symbol)
+        }
+
+        return runCatching {
+            val selected = ic.getSelectedText(0)?.toString().orEmpty()
+            val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+            val before = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+
+            if (settings.typeOverEnabled && selected.isEmpty() && symbol in closeSet && after == symbol) {
+                val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+                if (extracted != null) {
+                    val nextPos = extracted.selectionStart + 1
+                    if (ic.setSelection(nextPos, nextPos)) {
+                        return@runCatching true
+                    }
+                }
+            }
+
+            val close = openPairs[symbol]
+            if (close != null) {
+                val nextIsWord = after.isNotEmpty() && Character.isLetterOrDigit(after[0])
+                val prevIsWord = before.isNotEmpty() && Character.isLetterOrDigit(before[0])
+                val isQuoteOrTick = symbol == "\"" || symbol == "'" || symbol == "`"
+                if (selected.isEmpty() && (nextIsWord || (isQuoteOrTick && prevIsWord))) {
+                    return@runCatching commitText(ic, symbol)
+                }
+                return@runCatching commitPair(ic, symbol, close, profile.isSensitive)
+            }
+
+            commitText(ic, symbol)
+        }.getOrElse {
+            commitText(ic, symbol)
+        }
+    }
+
     fun commitPair(
         ic: InputConnection?,
         open: String,
@@ -120,7 +178,33 @@ class InputConnectionHelper {
         }
     }
 
-    fun backspace(ic: InputConnection?, language: KeyboardLanguage): Boolean {
+    fun applySuggestion(
+        ic: InputConnection?,
+        language: KeyboardLanguage,
+        word: String
+    ): Boolean {
+        if (ic == null || word.isEmpty()) return false
+        return runCatching {
+            val before = ic.getTextBeforeCursor(32, 0)
+            val prefix = WordSuggestionEngine.extractActivePrefix(before, language)
+            ic.beginBatchEdit()
+            if (prefix.isNotEmpty()) {
+                ic.deleteSurroundingText(prefix.length, 0)
+            }
+            val committed = ic.commitText("$word ", 1)
+            ic.endBatchEdit()
+            committed
+        }.getOrElse {
+            runCatching { ic.endBatchEdit() }
+            commitText(ic, "$word ")
+        }
+    }
+
+    fun backspace(
+        ic: InputConnection?,
+        language: KeyboardLanguage,
+        settings: KeyboardSettings = KeyboardSettings()
+    ): Boolean {
         if (ic == null) return false
         return runCatching {
             val selected = ic.getSelectedText(0)
@@ -128,6 +212,17 @@ class InputConnectionHelper {
                 ic.commitText("", 1)
                 return@runCatching true
             }
+
+            if (settings.bracketPairMode == BracketPairMode.AUTO_PAIR && settings.backspacePairDelete) {
+                val beforeChar = ic.getTextBeforeCursor(1, 0)?.toString().orEmpty()
+                val afterChar = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
+                if (beforeChar.isNotEmpty() && openPairs[beforeChar] == afterChar) {
+                    if (ic.deleteSurroundingText(1, 1)) {
+                        return@runCatching true
+                    }
+                }
+            }
+
             val before = ic.getTextBeforeCursor(8, 0)
             val deleteCount = UnicodeComposer.backspaceDeleteLength(before, language)
             if (deleteCount > 0) {
@@ -149,5 +244,53 @@ class InputConnectionHelper {
                 ic.commitText("\n", 1)
             }
         }.getOrDefault(false)
+    }
+
+    fun performEditingAction(
+        ic: InputConnection?,
+        action: EditingAction,
+        pasteFallbackText: String? = null
+    ): Boolean {
+        if (ic == null) return false
+        return runCatching {
+            when (action) {
+                EditingAction.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
+                EditingAction.CUT -> ic.performContextMenuAction(android.R.id.cut)
+                EditingAction.COPY -> ic.performContextMenuAction(android.R.id.copy)
+                EditingAction.PASTE -> {
+                    val ok = ic.performContextMenuAction(android.R.id.paste)
+                    if (!ok && !pasteFallbackText.isNullOrEmpty()) {
+                        ic.commitText(pasteFallbackText, 1)
+                    } else {
+                        ok
+                    }
+                }
+                EditingAction.UNDO -> sendMetaKey(ic, KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
+                EditingAction.REDO -> sendMetaKey(
+                    ic,
+                    KeyEvent.KEYCODE_Z,
+                    KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+                )
+                EditingAction.LEFT -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_LEFT)
+                EditingAction.RIGHT -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT)
+                EditingAction.UP -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_UP)
+                EditingAction.DOWN -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_DOWN)
+                EditingAction.HOME -> sendTapKey(ic, KeyEvent.KEYCODE_MOVE_HOME)
+                EditingAction.END -> sendTapKey(ic, KeyEvent.KEYCODE_MOVE_END)
+            }
+        }.getOrDefault(false)
+    }
+
+    private fun sendTapKey(ic: InputConnection, keyCode: Int): Boolean {
+        val down = ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        val up = ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        return down && up
+    }
+
+    private fun sendMetaKey(ic: InputConnection, keyCode: Int, metaState: Int): Boolean {
+        val now = System.currentTimeMillis()
+        val down = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
+        val up = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState))
+        return down && up
     }
 }

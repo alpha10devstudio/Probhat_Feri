@@ -1,19 +1,34 @@
 package com.probhatferi.ime.ime
 
+import android.Manifest
+import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.inputmethodservice.InputMethodService
+import android.os.Bundle
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
+import androidx.core.content.ContextCompat
+import com.probhatferi.ime.R
+import com.probhatferi.ime.clipboard.ClipboardRepository
+import com.probhatferi.ime.data.ClipboardEntry
+import com.probhatferi.ime.data.EditingAction
+import com.probhatferi.ime.data.ExtraSymbolItem
 import com.probhatferi.ime.data.KeyboardLanguage
 import com.probhatferi.ime.data.KeyboardSettings
 import com.probhatferi.ime.data.KeyboardThemeMode
+import com.probhatferi.ime.data.SymbolCategory
 import com.probhatferi.ime.databinding.KeyboardRootBinding
 import com.probhatferi.ime.keyboard.ProbhatKeyboardView
-import com.probhatferi.ime.layout.Bijoy52Mapping
+import com.probhatferi.ime.layout.ProbhatBanglaLayout
 import com.probhatferi.ime.settings.SettingsRepository
 import com.probhatferi.ime.typing.InputConnectionHelper
+import com.probhatferi.ime.typing.WordSuggestionEngine
 import com.probhatferi.ime.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,19 +41,42 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private lateinit var settingsRepository: SettingsRepository
+    private lateinit var clipboardRepository: ClipboardRepository
     private val inputHelper = InputConnectionHelper()
 
     private var binding: KeyboardRootBinding? = null
     private var currentSettings: KeyboardSettings = KeyboardSettings()
     private var editorProfile: InputConnectionHelper.EditorProfile = InputConnectionHelper.EditorProfile()
+    private var latestClipboardItems: List<ClipboardEntry> = emptyList()
+
+    private var clipboardManager: ClipboardManager? = null
+    private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
+        captureClipboardChange()
+    }
+
+    private var speechRecognizer: SpeechRecognizer? = null
+    private var isListeningVoice = false
 
     override fun onCreate() {
         super.onCreate()
         settingsRepository = SettingsRepository(applicationContext)
+        clipboardRepository = ClipboardRepository(applicationContext)
+
+        clipboardManager = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
+        clipboardManager?.addPrimaryClipChangedListener(clipListener)
+
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 currentSettings = settings
                 binding?.probhatKeyboardView?.updateSettings(settings, isSystemDarkMode())
+                refreshSuggestions()
+            }
+        }
+
+        serviceScope.launch {
+            clipboardRepository.entriesFlow.collectLatest { entries ->
+                latestClipboardItems = entries
+                binding?.probhatKeyboardView?.setClipboardEntries(entries)
             }
         }
     }
@@ -48,6 +86,9 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         binding = rootBinding
         rootBinding.probhatKeyboardView.setListener(this)
         rootBinding.probhatKeyboardView.updateSettings(currentSettings, isSystemDarkMode())
+        rootBinding.probhatKeyboardView.setClipboardEntries(latestClipboardItems)
+        rootBinding.probhatKeyboardView.setSensitiveField(editorProfile.isPassword)
+        refreshSuggestions()
         return rootBinding.root
     }
 
@@ -61,18 +102,25 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         editorProfile = inputHelper.inspectEditor(info)
         val kbView = binding?.probhatKeyboardView ?: return
         kbView.updateSettings(currentSettings, isSystemDarkMode())
+        kbView.setSensitiveField(editorProfile.isPassword)
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
             kbView.setLanguage(KeyboardLanguage.ENGLISH)
         }
+        serviceScope.launch {
+            clipboardRepository.pruneExpiredNow(currentSettings.clipboardAutoDeleteHours)
+        }
+        refreshSuggestions()
     }
 
     override fun onFinishInput() {
         super.onFinishInput()
+        stopVoiceRecognition(clearStatus = true)
         binding?.probhatKeyboardView?.dismissPopups()
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        stopVoiceRecognition(clearStatus = true)
         binding?.probhatKeyboardView?.dismissPopups()
     }
 
@@ -92,6 +140,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             candidatesStart,
             candidatesEnd
         )
+        refreshSuggestions()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -110,6 +159,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 KeyboardLanguage.BENGALI
             }
             kb?.setLanguage(next)
+            refreshSuggestions()
             return true
         }
 
@@ -117,12 +167,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
             if (lang == KeyboardLanguage.BENGALI) {
                 if (keyCode == KeyEvent.KEYCODE_DEL) {
-                    inputHelper.backspace(currentInputConnection, KeyboardLanguage.BENGALI)
+                    inputHelper.backspace(currentInputConnection, KeyboardLanguage.BENGALI, currentSettings)
+                    refreshSuggestions()
                     return true
                 }
                 val mapped = mapPhysicalKeyToBangla(keyCode, event.isShiftPressed)
                 if (mapped != null) {
                     inputHelper.commitBengaliText(currentInputConnection, mapped)
+                    refreshSuggestions()
                     return true
                 }
             }
@@ -132,10 +184,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onDestroy() {
+        clipboardManager?.removePrimaryClipChangedListener(clipListener)
+        destroySpeechRecognizer()
         binding?.probhatKeyboardView?.dismissPopups()
         serviceScope.cancel()
         super.onDestroy()
     }
+
+    // ========== ProbhatKeyboardView.Listener ==========
 
     override fun onCommitText(text: String) {
         val kbView = binding?.probhatKeyboardView
@@ -145,6 +201,23 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         } else {
             inputHelper.commitText(currentInputConnection, text)
         }
+        refreshSuggestions()
+    }
+
+    override fun onCommitSymbol(symbol: String) {
+        inputHelper.commitSymbolWithPairing(
+            ic = currentInputConnection,
+            symbol = symbol,
+            settings = currentSettings,
+            profile = editorProfile
+        )
+        serviceScope.launch {
+            settingsRepository.recordRecentSymbol(
+                ExtraSymbolItem(symbol, symbol),
+                currentSettings.recentSymbolsLimit
+            )
+        }
+        refreshSuggestions()
     }
 
     override fun onCommitPair(open: String, close: String) {
@@ -152,21 +225,24 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             ic = currentInputConnection,
             open = open,
             close = close,
-            isSensitiveField = editorProfile.isPassword || editorProfile.isNumberOrPhone
+            isSensitiveField = editorProfile.isSensitive
         )
+        refreshSuggestions()
     }
 
     override fun onBackspace() {
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: KeyboardLanguage.BENGALI
-        inputHelper.backspace(currentInputConnection, lang)
+        inputHelper.backspace(currentInputConnection, lang, currentSettings)
+        refreshSuggestions()
     }
 
     override fun onEnter() {
         inputHelper.sendEnterOrAction(currentInputConnection, editorProfile)
+        refreshSuggestions()
     }
 
     override fun onLanguageChanged(language: KeyboardLanguage) {
-        // Language state is reflected in ProbhatKeyboardView; Phase 2 will add optional persistence
+        refreshSuggestions()
     }
 
     override fun onThemeToggleRequested(newMode: KeyboardThemeMode) {
@@ -182,6 +258,218 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         startActivity(intent)
     }
 
+    override fun onToggleVoiceTyping() {
+        if (isListeningVoice) {
+            stopVoiceRecognition(clearStatus = true)
+            return
+        }
+        startVoiceRecognition()
+    }
+
+    override fun onCancelVoiceTyping() {
+        stopVoiceRecognition(clearStatus = true)
+    }
+
+    override fun onSuggestionSelected(word: String) {
+        val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+        inputHelper.applySuggestion(currentInputConnection, lang, word)
+        refreshSuggestions()
+    }
+
+    override fun onSymbolCategorySelected(category: SymbolCategory) {
+        if (currentSettings.rememberLastSymbolCategory) {
+            serviceScope.launch {
+                settingsRepository.setLastSymbolCategory(category)
+            }
+        }
+    }
+
+    override fun onExtraSymbolSelected(item: ExtraSymbolItem) {
+        inputHelper.commitText(currentInputConnection, item.output)
+        serviceScope.launch {
+            settingsRepository.recordRecentSymbol(item, currentSettings.recentSymbolsLimit)
+        }
+        refreshSuggestions()
+    }
+
+    override fun onEmojiSelected(emoji: String) {
+        inputHelper.commitText(currentInputConnection, emoji)
+        serviceScope.launch {
+            settingsRepository.recordRecentEmoji(emoji)
+        }
+        refreshSuggestions()
+    }
+
+    override fun onEditingAction(action: EditingAction) {
+        val fallbackPaste = if (editorProfile.isPassword) null else latestClipboardItems.firstOrNull()?.text
+        inputHelper.performEditingAction(currentInputConnection, action, fallbackPaste)
+        if ((action == EditingAction.COPY || action == EditingAction.CUT) && !editorProfile.isPassword) {
+            captureClipboardChange()
+        }
+        refreshSuggestions()
+    }
+
+    override fun onPasteClipboardItem(entry: ClipboardEntry) {
+        if (editorProfile.isPassword) return
+        inputHelper.commitText(currentInputConnection, entry.text)
+        refreshSuggestions()
+    }
+
+    override fun onTogglePinClipboardItem(entry: ClipboardEntry) {
+        serviceScope.launch {
+            clipboardRepository.togglePin(entry.id)
+        }
+    }
+
+    override fun onDeleteClipboardItem(entry: ClipboardEntry) {
+        serviceScope.launch {
+            clipboardRepository.deleteItem(entry.id)
+        }
+    }
+
+    override fun onClearUnpinnedClipboard() {
+        serviceScope.launch {
+            clipboardRepository.clearUnpinned()
+        }
+    }
+
+    // ========== INTERNAL HELPERS ==========
+
+    private fun refreshSuggestions() {
+        val kbView = binding?.probhatKeyboardView ?: return
+        if (editorProfile.isPassword) {
+            kbView.setSuggestions(emptyList())
+            return
+        }
+        val lang = kbView.getLanguage()
+        val before = runCatching { currentInputConnection?.getTextBeforeCursor(32, 0) }.getOrNull()
+        val items = WordSuggestionEngine.suggest(before, lang, limit = 3)
+        kbView.setSuggestions(items)
+    }
+
+    private fun captureClipboardChange() {
+        if (editorProfile.isPassword) return
+        val clipText = runCatching {
+            clipboardManager?.primaryClip
+                ?.takeIf { it.itemCount > 0 }
+                ?.getItemAt(0)
+                ?.coerceToText(this)
+                ?.toString()
+        }.getOrNull()
+
+        if (!clipText.isNullOrBlank()) {
+            serviceScope.launch {
+                clipboardRepository.addClip(
+                    text = clipText,
+                    maxLimit = currentSettings.clipboardHistoryLimit,
+                    autoDeleteHours = currentSettings.clipboardAutoDeleteHours
+                )
+            }
+        }
+    }
+
+    private fun startVoiceRecognition() {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (!hasPerm) {
+            binding?.probhatKeyboardView?.setVoiceState(
+                listening = false,
+                statusMessage = getString(R.string.msg_mic_permission_needed)
+            )
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                putExtra(MainActivity.EXTRA_REQUEST_MIC_PERMISSION, true)
+            }
+            startActivity(intent)
+            return
+        }
+
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            binding?.probhatKeyboardView?.setVoiceState(
+                listening = false,
+                statusMessage = getString(R.string.msg_mic_unavailable)
+            )
+            return
+        }
+
+        val recognizer = speechRecognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(object : RecognitionListener {
+                override fun onReadyForSpeech(params: Bundle?) {}
+                override fun onBeginningOfSpeech() {}
+                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onBufferReceived(buffer: ByteArray?) {}
+                override fun onEndOfSpeech() {}
+
+                override fun onError(error: Int) {
+                    isListeningVoice = false
+                    val msg = when (error) {
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
+                            getString(R.string.msg_mic_permission_needed)
+                        SpeechRecognizer.ERROR_NO_MATCH,
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "কোনো কথা শনাক্ত হয়নি"
+                        else -> "ভয়েস সার্ভিসে ত্রুটি ($error)"
+                    }
+                    binding?.probhatKeyboardView?.setVoiceState(listening = false, statusMessage = msg)
+                }
+
+                override fun onResults(results: Bundle?) {
+                    isListeningVoice = false
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                    val spoken = matches?.firstOrNull()?.trim()
+                    if (!spoken.isNullOrEmpty()) {
+                        inputHelper.commitText(currentInputConnection, "$spoken ")
+                        refreshSuggestions()
+                    }
+                    binding?.probhatKeyboardView?.setVoiceState(listening = false, statusMessage = null)
+                }
+
+                override fun onPartialResults(partialResults: Bundle?) {}
+                override fun onEvent(eventType: Int, params: Bundle?) {}
+            })
+            speechRecognizer = it
+        }
+
+        val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+        val localeTag = if (lang == KeyboardLanguage.BENGALI) "bn-BD" else "en-US"
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, localeTag)
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1)
+        }
+
+        isListeningVoice = true
+        binding?.probhatKeyboardView?.setVoiceState(listening = true, statusMessage = null)
+        runCatching {
+            recognizer.startListening(intent)
+        }.onFailure {
+            isListeningVoice = false
+            binding?.probhatKeyboardView?.setVoiceState(
+                listening = false,
+                statusMessage = getString(R.string.msg_mic_unavailable)
+            )
+        }
+    }
+
+    private fun stopVoiceRecognition(clearStatus: Boolean) {
+        if (isListeningVoice) {
+            runCatching { speechRecognizer?.stopListening() }
+            runCatching { speechRecognizer?.cancel() }
+        }
+        isListeningVoice = false
+        if (clearStatus) {
+            binding?.probhatKeyboardView?.setVoiceState(listening = false, statusMessage = null)
+        }
+    }
+
+    private fun destroySpeechRecognizer() {
+        runCatching { speechRecognizer?.destroy() }
+        speechRecognizer = null
+    }
+
     private fun isSystemDarkMode(): Boolean {
         val uiMode = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         return uiMode == Configuration.UI_MODE_NIGHT_YES
@@ -190,7 +478,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     private fun mapPhysicalKeyToBangla(keyCode: Int, shifted: Boolean): String? {
         if (!shifted && keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
             val idx = if (keyCode == KeyEvent.KEYCODE_0) 9 else keyCode - KeyEvent.KEYCODE_1
-            return Bijoy52Mapping.BENGALI_DIGITS.getOrNull(idx)
+            return ProbhatBanglaLayout.BENGALI_DIGITS.getOrNull(idx)
         }
         val codeName = when (keyCode) {
             KeyEvent.KEYCODE_Q -> "KeyQ"
@@ -222,7 +510,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             else -> null
         } ?: return null
 
-        val mapping = Bijoy52Mapping.KEYS[codeName] ?: return null
+        val mapping = ProbhatBanglaLayout.KEYS[codeName] ?: return null
         return if (shifted) mapping.shift else mapping.base
     }
 }

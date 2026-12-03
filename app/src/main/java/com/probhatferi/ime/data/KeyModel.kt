@@ -23,15 +23,23 @@ enum class KeyboardThemeMode {
     SYSTEM
 }
 
-enum class ToolbarTab {
-    EDIT,
-    EMOJI,
-    SYMBOLS,
+enum class DisplayPanelMode {
+    NORMAL,
+    SYMBOL,
     CLIPBOARD,
-    SETTINGS,
-    LANGUAGE,
-    THEME,
-    MORE
+    EMOJI,
+    EDITING
+}
+
+enum class SymbolCategory(val title: String) {
+    RECENT("Recent"),
+    GENERAL("General"),
+    BANGLA("বাংলা"),
+    LEKHA("লেখা"),
+    MATH("Math"),
+    GREEK("Greek"),
+    ARROWS("Arrows"),
+    CURRENCY("Currency")
 }
 
 sealed interface LongPressOption {
@@ -68,7 +76,29 @@ data class ExtraSymbolItem(
 )
 
 data class ExtraSymbolGroup(
-    val id: String,
+    val category: SymbolCategory,
     val title: String,
     val items: List<ExtraSymbolItem>
 )
+
+data class ClipboardEntry(
+    val id: String,
+    val text: String,
+    val timestampMs: Long,
+    val isPinned: Boolean = false
+)
+
+enum class EditingAction(val label: String) {
+    SELECT_ALL("Select All"),
+    CUT("Cut"),
+    COPY("Copy"),
+    PASTE("Paste"),
+    UNDO("Undo"),
+    REDO("Redo"),
+    LEFT("◀ Left"),
+    RIGHT("Right ▶"),
+    UP("▲ Up"),
+    DOWN("▼ Down"),
+    HOME("Line Start"),
+    END("Line End")
+}

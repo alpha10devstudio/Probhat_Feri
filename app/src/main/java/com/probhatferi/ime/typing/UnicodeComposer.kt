@@ -1,14 +1,14 @@
 package com.probhatferi.ime.typing
 
 import com.probhatferi.ime.data.KeyboardLanguage
-import com.probhatferi.ime.layout.Bijoy52Mapping
+import com.probhatferi.ime.layout.ProbhatBanglaLayout
 
 /**
- * Ridmik-style Unicode composition engine for Bijoy 52 Bengali typing.
+ * PROBHAT FERI Unicode composition engine for Bengali typing.
  * Handles:
  *  - Composite kars: ে + া -> ো (U+09CB), ে + ৗ -> ৌ (U+09CC)
  *  - Independent vowels via link key (্ + kar -> আ..ঔ) and অ + া -> আ
- *  - Pre-base kar (ি, ে, ৈ) reordering before consonants and conjuncts (e.g. ি+ক->কি, ে+ক+া->কো)
+ *  - Pre-base kar (ি, ে, ৈ) reordering before consonants and conjuncts
  *  - Surrogate-safe and hasanta-aware Backspace deletion
  */
 object UnicodeComposer {
@@ -60,7 +60,7 @@ object UnicodeComposer {
         val before = beforeText.toString()
         val lastChar = before.last().toString()
 
-        // 1. Link key (্) + kar -> independent vowel (স্বরবর্ণ)
+        // 1. Link key (্) + kar -> independent vowel
         if (lastChar == HASANTA && KAR_TO_VOWEL.containsKey(newInput)) {
             return ComposeResult(
                 deleteBefore = 1,
@@ -105,12 +105,6 @@ object UnicodeComposer {
         return ComposeResult(deleteBefore = 0, commitText = newInput)
     }
 
-    /**
-     * Returns how many UTF-16 Char units should be deleted by a single Backspace tap.
-     * - Respects UTF-16 surrogate pairs (e.g., emoji).
-     * - In Bengali mode, removes a consonant together with its preceding Hasanta (U+09CD)
-     *   so "ক্র" -> Backspace -> "ক".
-     */
     fun backspaceDeleteLength(textBeforeCursor: CharSequence?, language: KeyboardLanguage): Int {
         if (textBeforeCursor.isNullOrEmpty()) return 0
 
@@ -121,7 +115,7 @@ object UnicodeComposer {
         if (language == KeyboardLanguage.BENGALI && len > lastCharCount) {
             val prevIndex = len - lastCharCount
             val prevCodePoint = Character.codePointBefore(textBeforeCursor, prevIndex)
-            val hasantaCodePoint = Bijoy52Mapping.HASANTA.codePointAt(0)
+            val hasantaCodePoint = ProbhatBanglaLayout.HASANTA.codePointAt(0)
             if (prevCodePoint == hasantaCodePoint && lastCodePoint != hasantaCodePoint) {
                 return lastCharCount + Character.charCount(prevCodePoint)
             }
