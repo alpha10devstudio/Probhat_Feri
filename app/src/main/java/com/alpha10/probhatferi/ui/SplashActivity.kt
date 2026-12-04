@@ -225,8 +225,8 @@ class SplashActivity : AppCompatActivity(), TextureView.SurfaceTextureListener {
                 setVolume(1.0f, 1.0f)
                 isLooping = false
                 setOnVideoSizeChangedListener { _, w, h ->
-                    videoWidth = w
-                    videoHeight = h
+                    this@SplashActivity.videoWidth = w
+                    this@SplashActivity.videoHeight = h
                     applyCenterCropTransform()
                 }
                 setOnPreparedListener {
