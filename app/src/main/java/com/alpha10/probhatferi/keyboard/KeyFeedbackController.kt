@@ -25,9 +25,10 @@ import kotlin.math.sin
 /**
  * Reliable, low-latency keypress sound & haptic feedback controller.
  * Uses pre-synthesized short PCM clicks loaded in SoundPool (with AudioManager fallback)
- * and VibratorManager/Vibrator with USAGE_TOUCH attributes (API 33+) / AudioAttributes
- * (API 26-32) so haptic feedback works reliably on Android 8-14+ OEM ROMs while
- * gracefully no-oping on devices without vibration hardware.
+ * and VibratorManager/Vibrator with USAGE_MEDIA attributes (API 33+) / AudioAttributes
+ * (API 26-32) so the keyboard's own vibration toggle works reliably even when system-wide
+ * touch feedback is muted on Android 13+ / Samsung One UI, while gracefully no-oping on
+ * devices without vibration hardware.
  */
 class KeyFeedbackController(context: Context) {
 
@@ -39,10 +40,16 @@ class KeyFeedbackController(context: Context) {
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                vm?.defaultVibrator
+                val defaultVib = vm?.defaultVibrator
+                if (defaultVib != null && defaultVib.hasVibrator()) {
+                    defaultVib
+                } else {
+                    @Suppress("DEPRECATION")
+                    (appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)?.takeIf { it.hasVibrator() }
+                }
             } else {
                 @Suppress("DEPRECATION")
-                appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                (appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator)?.takeIf { it.hasVibrator() }
             }
         }.getOrNull()
     }
@@ -157,18 +164,28 @@ class KeyFeedbackController(context: Context) {
             val didVibrate = runCatching {
                 when {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-                        val amplitude = if (vib.hasAmplitudeControl()) 195 else VibrationEffect.DEFAULT_AMPLITUDE
+                        val amplitude = if (vib.hasAmplitudeControl()) {
+                            KEY_VIBRATION_AMPLITUDE
+                        } else {
+                            VibrationEffect.DEFAULT_AMPLITUDE
+                        }
                         val effect = VibrationEffect.createOneShot(KEY_VIBRATION_MS, amplitude)
+                        // USAGE_MEDIA ensures the keyboard's Vibration Feedback toggle stays active
+                        // even when the OS Touch Feedback / Samsung One UI system haptic toggle is off.
                         val attrs = VibrationAttributes.Builder()
-                            .setUsage(VibrationAttributes.USAGE_TOUCH)
+                            .setUsage(VibrationAttributes.USAGE_MEDIA)
                             .build()
                         vib.vibrate(effect, attrs)
                     }
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-                        val amplitude = if (vib.hasAmplitudeControl()) 195 else VibrationEffect.DEFAULT_AMPLITUDE
+                        val amplitude = if (vib.hasAmplitudeControl()) {
+                            KEY_VIBRATION_AMPLITUDE
+                        } else {
+                            VibrationEffect.DEFAULT_AMPLITUDE
+                        }
                         val effect = VibrationEffect.createOneShot(KEY_VIBRATION_MS, amplitude)
                         val audioAttrs = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
                         @Suppress("DEPRECATION")
@@ -176,7 +193,7 @@ class KeyFeedbackController(context: Context) {
                     }
                     else -> {
                         val audioAttrs = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
                         @Suppress("DEPRECATION")
@@ -199,6 +216,9 @@ class KeyFeedbackController(context: Context) {
             }
         }
     }
+
+    val isVibratorAvailable: Boolean
+        get() = hasHardwareVibrator
 
     fun release() {
         if (released) return
@@ -267,6 +287,7 @@ class KeyFeedbackController(context: Context) {
 
     companion object {
         private const val MIN_GAP_MS = 18L
-        private const val KEY_VIBRATION_MS = 26L
+        private const val KEY_VIBRATION_MS = 30L
+        private const val KEY_VIBRATION_AMPLITUDE = 220
     }
 }

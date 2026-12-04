@@ -7,11 +7,13 @@ import android.os.Handler
 import android.os.Looper
 import android.view.animation.DecelerateInterpolator
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
+import com.alpha10.probhatferi.R
 import com.alpha10.probhatferi.clipboard.ClipboardRepository
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.databinding.ActivitySplashBinding
@@ -28,7 +30,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * Minimal dawn sunrise loading screen:
- *  - Plays a slow, natural sunrise animation with transparent typography logo
+ *  - Plays a slow, natural seamless sunrise animation
+ *  - Displays "প্রভাতফেরী" rendered with nb_bold_splash.ttf
  *  - Synchronizes DawnProgressView with real application initialization steps
  *  - Transitions smoothly into MainActivity once both initialization and
  *    the sunrise display duration have completed
@@ -58,10 +61,13 @@ class SplashActivity : AppCompatActivity() {
         applySafeAreaInsets()
         hideNavigationBarForSplash()
 
-        // Gentle fade & settle reveal for typography image preserving original aspect ratio
-        binding.ivSplashTypography.alpha = 0f
-        binding.ivSplashTypography.translationY = resources.displayMetrics.density * 10f
-        binding.ivSplashTypography.animate()
+        runCatching { ResourcesCompat.getFont(this, R.font.nb_bold_splash) }
+            .getOrNull()
+            ?.let { binding.tvSplashAppName.typeface = it }
+
+        binding.tvSplashAppName.alpha = 0f
+        binding.tvSplashAppName.translationY = resources.displayMetrics.density * 10f
+        binding.tvSplashAppName.animate()
             .alpha(1f)
             .translationY(0f)
             .setStartDelay(220L)
@@ -69,7 +75,6 @@ class SplashActivity : AppCompatActivity() {
             .setInterpolator(DecelerateInterpolator(1.5f))
             .start()
 
-        // Slow, smooth sunrise animation + comfortable enjoyment window
         binding.sunriseView.startSunrise(SUNRISE_ANIMATION_DURATION_MS)
         mainHandler.postDelayed(sunriseTimerRunnable, MIN_DISPLAY_DURATION_MS)
 

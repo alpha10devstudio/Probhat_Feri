@@ -10,13 +10,13 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.util.AttributeSet
+import android.util.TypedValue
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 
 /**
- * Sleek, minimal rounded-pill dawn progress indicator.
- * Renders a soft track and fluid Golden Yellow -> Warm Orange -> Deep Blue
- * progress fill animated smoothly in sync with real initialization steps.
+ * Large, sleek capsule loading bar matching PROBHAT FERI's blue app palette:
+ * crisp rounded border stroke with a full-capsule fluid fill inside.
  */
 class DawnProgressView @JvmOverloads constructor(
     context: Context,
@@ -28,23 +28,27 @@ class DawnProgressView @JvmOverloads constructor(
     private var targetProgress = 0
     private var progressAnimator: ValueAnimator? = null
 
+    private val strokePx = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP,
+        2.5f,
+        resources.displayMetrics
+    )
+
     private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E6ECF4")
+        color = Color.parseColor("#FFFFFF")
         style = Paint.Style.FILL
     }
-    private val trackBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#D5E0EE")
+    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#1A73E8")
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f
+        strokeWidth = strokePx
     }
     private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
     }
-    private val tipGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.FILL
-    }
 
-    private val trackRect = RectF()
+    private val outerRect = RectF()
+    private val innerClipRect = RectF()
     private val fillRect = RectF()
     private val clipPath = Path()
 
@@ -71,8 +75,8 @@ class DawnProgressView @JvmOverloads constructor(
         if (endVal <= startVal) return
 
         progressAnimator = ValueAnimator.ofFloat(startVal, endVal).apply {
-            duration = 380L
-            interpolator = DecelerateInterpolator(1.6f)
+            duration = 420L
+            interpolator = DecelerateInterpolator(1.5f)
             addUpdateListener { anim ->
                 animatedProgress = anim.animatedValue as Float
                 invalidate()
@@ -92,46 +96,52 @@ class DawnProgressView @JvmOverloads constructor(
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
 
-        val pad = 1f
-        trackRect.set(pad, pad, w - pad, h - pad)
-        val corner = trackRect.height() / 2f
+        val halfStroke = strokePx / 2f
+        outerRect.set(halfStroke, halfStroke, w - halfStroke, h - halfStroke)
+        val outerCorner = outerRect.height() / 2f
 
-        canvas.drawRoundRect(trackRect, corner, corner, trackPaint)
-        canvas.drawRoundRect(trackRect, corner, corner, trackBorderPaint)
+        // Clean capsule track background
+        canvas.drawRoundRect(outerRect, outerCorner, outerCorner, trackPaint)
+
+        // Inner capsule fill area slightly inset inside border stroke
+        val inset = strokePx * 0.45f
+        innerClipRect.set(
+            outerRect.left + inset,
+            outerRect.top + inset,
+            outerRect.right - inset,
+            outerRect.bottom - inset
+        )
+        val innerCorner = innerClipRect.height() / 2f
 
         val fraction = (animatedProgress / 100f).coerceIn(0f, 1f)
-        if (fraction <= 0.005f) return
+        if (fraction > 0.005f) {
+            val minWidth = innerClipRect.height()
+            val fillRight = (innerClipRect.left + innerClipRect.width() * fraction)
+                .coerceAtLeast(minWidth.coerceAtMost(innerClipRect.right))
 
-        val minVisibleWidth = trackRect.height()
-        val fillRight = (trackRect.left + trackRect.width() * fraction)
-            .coerceAtLeast((trackRect.left + minVisibleWidth).coerceAtMost(trackRect.right))
+            fillRect.set(innerClipRect.left, innerClipRect.top, fillRight, innerClipRect.bottom)
+            fillPaint.shader = LinearGradient(
+                innerClipRect.left,
+                innerClipRect.centerY(),
+                innerClipRect.right,
+                innerClipRect.centerY(),
+                intArrayOf(
+                    Color.parseColor("#1A73E8"),
+                    Color.parseColor("#0A8AA8")
+                ),
+                null,
+                Shader.TileMode.CLAMP
+            )
 
-        fillRect.set(trackRect.left, trackRect.top, fillRight, trackRect.bottom)
+            val save = canvas.save()
+            clipPath.reset()
+            clipPath.addRoundRect(innerClipRect, innerCorner, innerCorner, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+            canvas.drawRoundRect(fillRect, innerCorner, innerCorner, fillPaint)
+            canvas.restoreToCount(save)
+        }
 
-        fillPaint.shader = LinearGradient(
-            trackRect.left,
-            trackRect.centerY(),
-            trackRect.right,
-            trackRect.centerY(),
-            intArrayOf(
-                Color.parseColor("#FFD54F"),
-                Color.parseColor("#F97316"),
-                Color.parseColor("#1D4ED8")
-            ),
-            floatArrayOf(0f, 0.52f, 1f),
-            Shader.TileMode.CLAMP
-        )
-
-        val save = canvas.save()
-        clipPath.reset()
-        clipPath.addRoundRect(trackRect, corner, corner, Path.Direction.CW)
-        canvas.clipPath(clipPath)
-        canvas.drawRoundRect(fillRect, corner, corner, fillPaint)
-
-        // Subtle warm highlight near leading edge
-        tipGlowPaint.color = Color.argb(75, 255, 255, 255)
-        val highlightX = (fillRect.right - corner * 0.9f).coerceAtLeast(trackRect.left + corner)
-        canvas.drawCircle(highlightX, trackRect.centerY(), corner * 0.45f, tipGlowPaint)
-        canvas.restoreToCount(save)
+        // Crisp app-blue outer capsule outline on top
+        canvas.drawRoundRect(outerRect, outerCorner, outerCorner, borderPaint)
     }
 }

@@ -9,34 +9,36 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center"
+        android:clipChildren="false"
         android:gravity="center_horizontal"
         android:orientation="vertical"
-        android:paddingHorizontal="32dp"
-        android:paddingBottom="36dp">
+        android:paddingHorizontal="24dp"
+        android:paddingBottom="24dp">
 
         <com.alpha10.probhatferi.ui.SunriseCanvasView
             android:id="@+id/sunriseView"
-            android:layout_width="196dp"
-            android:layout_height="136dp" />
+            android:layout_width="290dp"
+            android:layout_height="204dp" />
 
-        <ImageView
-            android:id="@+id/ivSplashTypography"
+        <TextView
+            android:id="@+id/tvSplashAppName"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="14dp"
-            android:adjustViewBounds="true"
-            android:contentDescription="@string/app_name"
-            android:maxWidth="248dp"
-            android:maxHeight="92dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/prabhatferi_typography" />
+            android:layout_marginTop="4dp"
+            android:fontFamily="@font/nb_bold_splash"
+            android:gravity="center"
+            android:includeFontPadding="true"
+            android:paddingVertical="4dp"
+            android:text="@string/splash_app_name_bn"
+            android:textColor="#0F172A"
+            android:textSize="36sp" />
 
         <com.alpha10.probhatferi.ui.DawnProgressView
             android:id="@+id/pbSplashInit"
-            android:layout_width="210dp"
-            android:layout_height="7dp"
-            android:layout_marginTop="24dp" />
+            android:layout_width="244dp"
+            android:layout_height="24dp"
+            android:layout_marginTop="28dp" />
     </LinearLayout>
 
     <LinearLayout

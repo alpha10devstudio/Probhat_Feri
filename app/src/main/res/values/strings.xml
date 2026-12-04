@@ -270,6 +270,7 @@
     <string name="recent_emojis_empty">এখনও কোনো ইমোজি ব্যবহার করা হয়নি।</string>
 
     <!-- Splash -->
+    <string name="splash_app_name_bn">প্রভাতফেরী</string>
     <string name="splash_powered_by">Powered by</string>
     <string name="splash_studio_name">Alpha 10 Dev Studio</string>
 </resources>

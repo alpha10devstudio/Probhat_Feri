@@ -47,6 +47,7 @@ import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.ActivityMainBinding
 import com.alpha10.probhatferi.ime.ProbhatFeriImeService
 import com.alpha10.probhatferi.keyboard.FontManager
+import com.alpha10.probhatferi.keyboard.KeyFeedbackController
 import com.alpha10.probhatferi.settings.SettingsRepository
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
@@ -75,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var binding: ActivityMainBinding
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var fontManager: FontManager
+    private var previewFeedbackController: KeyFeedbackController? = null
 
     private var currentTab: NavTab = NavTab.HOME
     private var latestSettings: KeyboardSettings = KeyboardSettings()
@@ -164,6 +166,12 @@ class MainActivity : AppCompatActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) refreshImeStatus()
+    }
+
+    override fun onDestroy() {
+        previewFeedbackController?.release()
+        previewFeedbackController = null
+        super.onDestroy()
     }
 
     private fun handleMicPermissionIntent(intent: Intent?) {
@@ -425,7 +433,15 @@ class MainActivity : AppCompatActivity() {
             if (!hasFocus && !isBindingSettings) commitPreviewDurationInput()
         }
         t.switchHaptic.setOnCheckedChangeListener { _, checked ->
-            if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setHapticFeedbackEnabled(checked) }
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setHapticFeedbackEnabled(checked) }
+                if (checked) {
+                    val feedback = previewFeedbackController ?: KeyFeedbackController(applicationContext).also {
+                        previewFeedbackController = it
+                    }
+                    feedback.playKeyVibration(t.switchHaptic)
+                }
+            }
         }
         t.switchKeypressSound.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setKeypressSoundEnabled(checked) }
@@ -1129,6 +1145,13 @@ class MainActivity : AppCompatActivity() {
             this,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
+        val vibrateGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.VIBRATE
+        ) == PackageManager.PERMISSION_GRANTED
+        val hasVibrator = (previewFeedbackController ?: KeyFeedbackController(applicationContext).also {
+            previewFeedbackController = it
+        }).isVibratorAvailable
         val speechAvailable = SpeechRecognizer.isRecognitionAvailable(this)
         val onDeviceAvailable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             SpeechRecognizer.isOnDeviceRecognitionAvailable(this)
@@ -1142,6 +1165,7 @@ class MainActivity : AppCompatActivity() {
             appendLine("Speech Recognition Available: $speechAvailable")
             appendLine("On-Device Recognition (API 31+): $onDeviceAvailable")
             appendLine("RECORD_AUDIO Permission: ${if (micGranted) "GRANTED" else "DENIED"}")
+            appendLine("Vibrator Hardware: $hasVibrator | VIBRATE Permission: ${if (vibrateGranted) "GRANTED" else "DENIED"}")
             appendLine("---")
             appendLine("Font inter_english: ${if (fonts.englishLoaded) "Loaded" else "System Fallback"} (Glyph 'A': ${fonts.englishSampleSupported})")
             appendLine("Font notosans_bengali: ${if (fonts.bengaliLoaded) "Loaded" else "System Fallback"} (Glyph 'ক': ${fonts.bengaliSampleSupported})")
