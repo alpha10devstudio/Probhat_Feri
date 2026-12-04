@@ -7,7 +7,12 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PixelFormat
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
@@ -20,6 +25,7 @@ data class CustomThemeConfig(
     val id: String,
     val name: String,
     val isPreset: Boolean = false,
+    val is3dKeys: Boolean = false,
     val imagePath: String? = null,
     val kbBgHex: String = "#1E293B",
     val keyBgHex: String = "#334155",
@@ -43,6 +49,22 @@ data class CustomThemeConfig(
 
 object ThemePresetCatalog {
     const val DEFAULT_PRESET_ID = "preset_probhat_default"
+    const val DEFAULT_3D_THEME_ID = "custom_default_3d_keys"
+
+    val THREE_D_KEYS_THEME = CustomThemeConfig(
+        id = DEFAULT_3D_THEME_ID,
+        name = "3D Keys",
+        isPreset = false,
+        is3dKeys = true,
+        kbBgHex = "#1A202C",
+        keyBgHex = "#374151",
+        keyTextHex = "#F8FAFC",
+        specialKeyHex = "#252F3F",
+        borderHex = "#64748B",
+        enterBgHex = "#1A73E8",
+        mutedHex = "#94A3B8",
+        accentHex = "#38BDF8"
+    )
 
     val FEATURED_PRESETS: List<CustomThemeConfig> = listOf(
         CustomThemeConfig(
@@ -209,6 +231,7 @@ object ThemeCodec {
             put("id", t.id)
             put("name", t.name)
             put("isPreset", t.isPreset)
+            put("is3dKeys", t.is3dKeys)
             if (t.imagePath != null) put("imagePath", t.imagePath)
             put("kbBgHex", t.kbBgHex)
             put("keyBgHex", t.keyBgHex)
@@ -231,6 +254,7 @@ object ThemeCodec {
             id = obj.optString("id", "custom_${System.currentTimeMillis()}"),
             name = obj.optString("name", "My Custom Theme"),
             isPreset = obj.optBoolean("isPreset", false),
+            is3dKeys = obj.optBoolean("is3dKeys", false),
             imagePath = path,
             kbBgHex = obj.optString("kbBgHex", "#1E293B"),
             keyBgHex = obj.optString("keyBgHex", "#334155"),
@@ -246,6 +270,69 @@ object ThemeCodec {
             kbTransparency = obj.optInt("kbTransparency", 95).coerceIn(20, 100)
         )
     }
+}
+
+/**
+ * Draws a background Bitmap using Center-Crop (cover) scaling inside the host View bounds.
+ * Crucially reports intrinsicWidth/Height as -1 so View backgrounds NEVER expand the
+ * measured keyboard height or width regardless of uploaded image dimensions.
+ */
+class CenterCropImageDrawable(
+    private val bitmap: Bitmap,
+    private val cornerRadiusPx: Float = 0f
+) : Drawable() {
+
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val matrix = Matrix()
+    private val clipPath = Path()
+    private val boundsRectF = RectF()
+
+    override fun getIntrinsicWidth(): Int = -1
+
+    override fun getIntrinsicHeight(): Int = -1
+
+    override fun draw(canvas: Canvas) {
+        if (bitmap.isRecycled) return
+        val b = bounds
+        val vw = b.width().toFloat()
+        val vh = b.height().toFloat()
+        val bw = bitmap.width.toFloat()
+        val bh = bitmap.height.toFloat()
+        if (vw <= 0f || vh <= 0f || bw <= 0f || bh <= 0f) return
+
+        val scale = max(vw / bw, vh / bh)
+        val dx = b.left + (vw - bw * scale) / 2f
+        val dy = b.top + (vh - bh * scale) / 2f
+
+        matrix.reset()
+        matrix.setScale(scale, scale)
+        matrix.postTranslate(dx, dy)
+
+        val saveCount = canvas.save()
+        if (cornerRadiusPx > 0f) {
+            clipPath.reset()
+            boundsRectF.set(b)
+            clipPath.addRoundRect(boundsRectF, cornerRadiusPx, cornerRadiusPx, Path.Direction.CW)
+            canvas.clipPath(clipPath)
+        } else {
+            canvas.clipRect(b)
+        }
+        canvas.drawBitmap(bitmap, matrix, paint)
+        canvas.restoreToCount(saveCount)
+    }
+
+    override fun setAlpha(alpha: Int) {
+        paint.alpha = alpha
+        invalidateSelf()
+    }
+
+    override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) {
+        paint.colorFilter = colorFilter
+        invalidateSelf()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
 
 object ThemeImageStorage {

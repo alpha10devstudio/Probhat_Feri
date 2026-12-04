@@ -3,9 +3,10 @@ package com.alpha10.probhatferi.keyboard
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
@@ -14,7 +15,6 @@ import android.text.TextUtils
 import android.util.AttributeSet
 import android.util.TypedValue
 import android.view.Gravity
-import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -27,6 +27,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import com.alpha10.probhatferi.R
 import com.alpha10.probhatferi.data.BracketPairMode
+import com.alpha10.probhatferi.data.CenterCropImageDrawable
 import com.alpha10.probhatferi.data.ClipboardEntry
 import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.DisplayPanelMode
@@ -94,6 +95,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val accent: Int,
         val activeBlue: Int,
         val isDark: Boolean,
+        val is3dKeys: Boolean = false,
         val customTheme: CustomThemeConfig? = null
     )
 
@@ -130,9 +132,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var previewShownAtMs: Long = 0L
     private val dismissPreviewRunnable = Runnable { dismissPreviewBubble() }
 
-    private val audioManager by lazy {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
+    private var feedbackController: KeyFeedbackController? = KeyFeedbackController(context)
 
     // 3 primary vertical sections
     private val contextRowContainer = LinearLayout(context).apply {
@@ -161,6 +161,20 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             LayoutParams(LayoutParams.MATCH_PARENT, dp(settings.keyboardHeightDp))
         )
         render()
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (feedbackController == null) {
+            feedbackController = KeyFeedbackController(context)
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        dismissPopups()
+        feedbackController?.release()
+        feedbackController = null
+        super.onDetachedFromWindow()
     }
 
     fun setListener(listener: Listener) {
@@ -340,6 +354,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 accent = accent,
                 activeBlue = Color.parseColor("#1A73E8"),
                 isDark = custom.isDarkTone(),
+                is3dKeys = custom.is3dKeys,
                 customTheme = custom
             )
         }
@@ -395,7 +410,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         val key = "$imgPath|${custom.imageBrightness}|${custom.bgBlur}|${custom.bgOverlay}"
         if (cachedBgKey == key && cachedBgBitmap != null) {
-            background = BitmapDrawable(resources, cachedBgBitmap)
+            background = CenterCropImageDrawable(cachedBgBitmap!!)
             return
         }
         background = ColorDrawable(colors.kbBg)
@@ -412,7 +427,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 if (activeKey == key && rendered != null) {
                     cachedBgKey = key
                     cachedBgBitmap = rendered
-                    background = BitmapDrawable(resources, rendered)
+                    background = CenterCropImageDrawable(rendered)
                 } else {
                     rendered?.recycle()
                 }
@@ -1223,8 +1238,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         }
                     }
                     pinBtn.addView(ImageView(context).apply {
-                        setImageResource(R.drawable.ic_pin)
+                        setImageResource(if (entry.isPinned) R.drawable.ic_pinned else R.drawable.ic_pin)
                         setColorFilter(if (entry.isPinned) colors.accent else colors.muted)
+                        contentDescription = if (entry.isPinned) "Pinned" else "Pin"
                     }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
                     card.addView(pinBtn, LayoutParams(dp(34), dp(34)))
 
@@ -1357,7 +1373,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
         bottomBar.addView(
             buildSpaceKey(
-                label = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English",
+                label = if (language == KeyboardLanguage.BENGALI) "প্রভাতফেরী" else "English",
                 colors = colors,
                 onTap = { listener?.onCommitText(" ") },
                 onHorizontalSwipe = {
@@ -1434,7 +1450,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
         bottomBar.addView(
             buildSpaceKey(
-                label = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English",
+                label = if (language == KeyboardLanguage.BENGALI) "প্রভাতফেরী" else "English",
                 colors = colors,
                 onTap = { listener?.onCommitText(" ") },
                 onHorizontalSwipe = {
@@ -1583,7 +1599,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
         )
 
-        val spaceLabel = if (language == KeyboardLanguage.BENGALI) "PROBHAT FERI" else "English"
+        val spaceLabel = if (language == KeyboardLanguage.BENGALI) "প্রভাতফেরী" else "English"
         bottomRow.addView(
             buildSpaceKey(
                 label = spaceLabel,
@@ -1658,14 +1674,54 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun keyDrawable(color: Int, colors: ThemeColors): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(color)
-            cornerRadius = dp(settings.cornerRadiusDp).toFloat()
-            if (settings.showKeyBorder) {
-                setStroke(dp(1), colors.borderColor)
+    private fun keyDrawable(color: Int, colors: ThemeColors, isPressed: Boolean = false): Drawable {
+        val radiusPx = dp(settings.cornerRadiusDp).toFloat()
+        if (!colors.is3dKeys) {
+            return GradientDrawable().apply {
+                setColor(color)
+                cornerRadius = radiusPx
+                if (settings.showKeyBorder) {
+                    setStroke(dp(1), colors.borderColor)
+                }
             }
         }
+
+        val faceColor = if (isPressed) blendColor(color, colors.activeBlue, 0.55f) else color
+        val baseLayer = GradientDrawable().apply {
+            setColor(shadeColor(faceColor, 0.54f))
+            cornerRadius = radiusPx
+            setStroke(dp(1), colors.borderColor)
+        }
+        val topLayer = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                tintColor(faceColor, if (isPressed) 0.05f else 0.14f),
+                faceColor,
+                shadeColor(faceColor, 0.89f)
+            )
+        ).apply {
+            cornerRadius = radiusPx
+            setStroke(dp(1), tintColor(faceColor, if (isPressed) 0.12f else 0.24f))
+        }
+        return LayerDrawable(arrayOf(baseLayer, topLayer)).apply {
+            setLayerInset(1, 0, 0, 0, dp(if (isPressed) 1 else 3))
+        }
+    }
+
+    private fun tintColor(color: Int, factor: Float): Int {
+        val a = Color.alpha(color)
+        val r = (Color.red(color) + (255 - Color.red(color)) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) + (255 - Color.green(color)) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) + (255 - Color.blue(color)) * factor).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
+    }
+
+    private fun shadeColor(color: Int, factor: Float): Int {
+        val a = Color.alpha(color)
+        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
     }
 
     private fun buildTextKey(
@@ -1687,7 +1743,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val container = FrameLayout(context).apply {
             setPadding(padPx, padPx, padPx, padPx)
             background = keyDrawable(baseColor, colors)
-            elevation = if (settings.showKeyShadow) dp(2).toFloat() else 0f
+            elevation = if (settings.showKeyShadow || colors.is3dKeys) dp(2).toFloat() else 0f
         }
 
         val defaultSp = when (fontRole) {
@@ -1782,7 +1838,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     ): View {
         val container = FrameLayout(context).apply {
             background = keyDrawable(bgColor, colors)
-            elevation = if (settings.showKeyShadow) dp(2).toFloat() else 0f
+            elevation = if (settings.showKeyShadow || colors.is3dKeys) dp(2).toFloat() else 0f
             this.contentDescription = contentDescription
         }
         val icon = ImageView(context).apply {
@@ -1818,18 +1874,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         onTap: () -> Unit,
         onHorizontalSwipe: () -> Unit
     ): View {
-        val normalBg = keyDrawable(colors.keyBg, colors)
-        val pressedBg = roundedDrawable(colors.activeBlue, settings.cornerRadiusDp)
+        val normalBg = keyDrawable(colors.keyBg, colors, isPressed = false)
+        val pressedBg = if (colors.is3dKeys) {
+            keyDrawable(colors.keyBg, colors, isPressed = true)
+        } else {
+            roundedDrawable(colors.activeBlue, settings.cornerRadiusDp)
+        }
+        val pressShiftPx = if (colors.is3dKeys) dp(2).toFloat() else 0f
+        val spaceRole = if (label.any { it in '\u0980'..'\u09FF' }) KeyFontRole.BENGALI else KeyFontRole.ENGLISH
         val container = FrameLayout(context).apply {
             background = normalBg
-            elevation = if (settings.showKeyShadow) dp(2).toFloat() else 0f
+            elevation = if (settings.showKeyShadow || colors.is3dKeys) dp(2).toFloat() else 0f
         }
         val tv = TextView(context).apply {
             text = label
             setTextColor(colors.muted)
-            typeface = fontManager.resolveTypeface(label, KeyFontRole.ENGLISH, weightForRole(KeyFontRole.ENGLISH))
+            typeface = fontManager.resolveTypeface(label, spaceRole, weightForRole(spaceRole))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
+            includeFontPadding = spaceRole == KeyFontRole.BENGALI
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
         }
@@ -1850,6 +1913,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     downX = event.x
                     swiped = false
                     v.background = pressedBg
+                    if (pressShiftPx > 0f) {
+                        v.animate().translationY(pressShiftPx).setDuration(40L).start()
+                    }
                     performKeyFeedback(v, AudioManager.FX_KEYPRESS_SPACEBAR)
                     true
                 }
@@ -1862,6 +1928,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 }
                 MotionEvent.ACTION_UP -> {
                     v.background = normalBg
+                    if (pressShiftPx > 0f) {
+                        v.animate().translationY(0f).setDuration(75L).start()
+                    }
                     if (!swiped) {
                         onTap()
                     }
@@ -1869,6 +1938,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 }
                 MotionEvent.ACTION_CANCEL -> {
                     v.background = normalBg
+                    if (pressShiftPx > 0f) {
+                        v.animate().translationY(0f).setDuration(75L).start()
+                    }
                     true
                 }
                 else -> false
@@ -1892,8 +1964,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         onLongPressAction: (() -> Unit)? = null,
         onTap: () -> Unit
     ) {
-        val normalDrawable = keyDrawable(normalBg, colors)
-        val pressedDrawable = roundedDrawable(pressedBg, settings.cornerRadiusDp)
+        val normalDrawable = keyDrawable(normalBg, colors, isPressed = false)
+        val pressedDrawable = if (colors.is3dKeys) {
+            keyDrawable(normalBg, colors, isPressed = true)
+        } else {
+            roundedDrawable(pressedBg, settings.cornerRadiusDp)
+        }
+        val pressShiftPx = if (colors.is3dKeys) dp(2).toFloat() else 0f
         view.background = normalDrawable
 
         var longPressFired = false
@@ -1971,6 +2048,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     downX = event.x
                     downY = event.y
                     v.background = pressedDrawable
+                    if (pressShiftPx > 0f) {
+                        v.animate().translationY(pressShiftPx).setDuration(40L).start()
+                    }
                     val soundType = when {
                         isDeleteSound -> AudioManager.FX_KEYPRESS_DELETE
                         isEnterSound -> AudioManager.FX_KEYPRESS_RETURN
@@ -2009,6 +2089,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                             handler.removeCallbacks(repeatRunnable)
                             dismissPreviewBubble()
                             v.background = normalDrawable
+                            if (pressShiftPx > 0f) {
+                                v.animate().translationY(0f).setDuration(75L).start()
+                            }
                         }
                     }
                     true
@@ -2017,6 +2100,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     handler.removeCallbacks(longPressRunnable)
                     handler.removeCallbacks(repeatRunnable)
                     v.background = normalDrawable
+                    if (pressShiftPx > 0f) {
+                        v.animate().translationY(0f).setDuration(75L).start()
+                    }
                     schedulePreviewDismiss()
                     if (!repeatOnHold && !longPressFired && !pointerCancelled) {
                         onTap()
@@ -2029,6 +2115,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     handler.removeCallbacks(repeatRunnable)
                     dismissPreviewBubble()
                     v.background = normalDrawable
+                    if (pressShiftPx > 0f) {
+                        v.animate().translationY(0f).setDuration(75L).start()
+                    }
                     true
                 }
                 else -> false
@@ -2261,11 +2350,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         view: View,
         soundEffect: Int = AudioManager.FX_KEYPRESS_STANDARD
     ) {
+        val controller = feedbackController ?: KeyFeedbackController(context).also {
+            feedbackController = it
+        }
         if (settings.hapticFeedbackEnabled) {
-            view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            controller.playKeyVibration(view)
         }
         if (settings.keypressSoundEnabled) {
-            runCatching { audioManager?.playSoundEffect(soundEffect) }
+            controller.playKeySound(soundEffect)
         }
     }
 

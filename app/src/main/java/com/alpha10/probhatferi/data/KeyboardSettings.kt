@@ -6,7 +6,7 @@ data class KeyboardSettings(
     val longPressDelayMs: Int = DEFAULT_LONG_PRESS_DELAY_MS,
     val developerCombosEnabled: Boolean = true,
     val spaceSwipeLanguageSwitch: Boolean = true,
-    val hapticFeedbackEnabled: Boolean = true,
+    val hapticFeedbackEnabled: Boolean = false,
     val keypressSoundEnabled: Boolean = false,
     val autoShiftReset: Boolean = true,
     val capsLockEnabled: Boolean = true,

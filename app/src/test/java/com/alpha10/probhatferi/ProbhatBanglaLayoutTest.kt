@@ -2,7 +2,9 @@ package com.alpha10.probhatferi
 
 import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.ThemePresetCatalog
+import com.alpha10.probhatferi.layout.EnglishLayout
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.typing.InputConnectionHelper
 import com.alpha10.probhatferi.typing.UnicodeComposer
@@ -28,8 +30,10 @@ class ProbhatBanglaLayoutTest {
     @Test
     fun bengaliDigitsHave10Items() {
         assertEquals(10, ProbhatBanglaLayout.BENGALI_DIGITS.size)
-        assertEquals("০", ProbhatBanglaLayout.BENGALI_DIGITS.first())
-        assertEquals("৯", ProbhatBanglaLayout.BENGALI_DIGITS.last())
+        assertEquals("১", ProbhatBanglaLayout.BENGALI_DIGITS.first())
+        assertEquals("০", ProbhatBanglaLayout.BENGALI_DIGITS.last())
+        assertEquals(listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০"), ProbhatBanglaLayout.BENGALI_DIGITS)
+        assertEquals(listOf("1", "2", "3", "4", "5", "6", "7", "8", "9", "0"), EnglishLayout.DIGITS_NORMAL)
     }
 
     @Test
@@ -185,6 +189,18 @@ class ProbhatBanglaLayoutTest {
         assertEquals(custom, resolvedCustom)
         assertEquals("Monsoon Night", ThemePresetCatalog.resolveDisplayName("custom_1", listOf(custom)))
         assertEquals("Default", ThemePresetCatalog.resolveDisplayName("missing_id", listOf(custom)))
+
+        val default3d = ThemePresetCatalog.THREE_D_KEYS_THEME
+        assertEquals("3D Keys", default3d.name)
+        assertTrue(default3d.is3dKeys)
+        assertEquals(default3d, ThemePresetCatalog.resolveActiveTheme(ThemePresetCatalog.DEFAULT_3D_THEME_ID, listOf(default3d)))
+    }
+
+    @Test
+    fun defaultSoundAndVibrationSettingsAreOff() {
+        val defaults = KeyboardSettings()
+        assertFalse(defaults.keypressSoundEnabled)
+        assertFalse(defaults.hapticFeedbackEnabled)
     }
 
     @Test

@@ -22,20 +22,23 @@
             android:orientation="horizontal"
             android:paddingBottom="4dp">
 
-            <FrameLayout
+            <com.google.android.material.card.MaterialCardView
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                android:background="@drawable/bg_nav_active"
-                android:backgroundTint="@color/accent_blue">
+                app:cardBackgroundColor="#010A47"
+                app:cardCornerRadius="14dp"
+                app:cardElevation="0dp"
+                app:strokeColor="@color/app_card_stroke"
+                app:strokeWidth="1dp">
 
                 <ImageView
-                    android:layout_width="32dp"
-                    android:layout_height="32dp"
-                    android:layout_gravity="center"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:adjustViewBounds="true"
                     android:contentDescription="@string/app_name"
-                    android:src="@drawable/ic_nav_typing"
-                    app:tint="#FFFFFF" />
-            </FrameLayout>
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_launcher_pf" />
+            </com.google.android.material.card.MaterialCardView>
 
             <LinearLayout
                 android:layout_width="0dp"

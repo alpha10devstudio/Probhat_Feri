@@ -10,6 +10,15 @@
         <item name="android:windowLightStatusBar">true</item>
     </style>
 
+    <style name="Theme.ProbhatFeri.Splash" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/accent_blue</item>
+        <item name="colorSecondary">@color/accent_cyan</item>
+        <item name="android:windowBackground">@color/splash_bg</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">true</item>
+    </style>
+
     <style name="ProbhatCard" parent="Widget.Material3.CardView.Outlined">
         <item name="cardBackgroundColor">@color/app_surface</item>
         <item name="cardCornerRadius">16dp</item>

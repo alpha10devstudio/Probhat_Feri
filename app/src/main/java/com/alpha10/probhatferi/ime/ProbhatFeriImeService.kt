@@ -78,6 +78,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
 
         serviceScope.launch {
+            settingsRepository.ensureDefaultThemesSeeded()
+        }
+
+        serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 val voiceDisabledNow = currentSettings.voiceTypingEnabled && !settings.voiceTypingEnabled
                 currentSettings = settings

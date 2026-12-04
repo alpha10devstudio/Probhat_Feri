@@ -3,8 +3,9 @@ package com.alpha10.probhatferi.ui
 import android.content.Context
 import android.graphics.Color
 import android.graphics.Outline
-import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
@@ -14,6 +15,7 @@ import android.view.ViewOutlineProvider
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
+import com.alpha10.probhatferi.data.CenterCropImageDrawable
 import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
@@ -37,7 +39,8 @@ object KeyboardPreviewHelper {
         val brightness: Int = 80,
         val blur: Int = 0,
         val overlay: Int = 25,
-        val transparency: Int = 100
+        val transparency: Int = 100,
+        val is3dKeys: Boolean = false
     )
 
     fun resolvePreviewPalette(
@@ -63,7 +66,8 @@ object KeyboardPreviewHelper {
                 brightness = activeTheme.imageBrightness,
                 blur = activeTheme.bgBlur,
                 overlay = activeTheme.bgOverlay,
-                transparency = alphaPct
+                transparency = alphaPct,
+                is3dKeys = activeTheme.is3dKeys
             )
         }
 
@@ -138,7 +142,7 @@ object KeyboardPreviewHelper {
                 overlayPercent = palette.overlay
             )
             if (bmp != null) {
-                bgHolder.background = BitmapDrawable(context.resources, bmp)
+                bgHolder.background = CenterCropImageDrawable(bmp, previewCornerPx)
             }
         }
 
@@ -177,15 +181,15 @@ object KeyboardPreviewHelper {
                 orientation = LinearLayout.HORIZONTAL
                 items.forEachIndexed { idx, (label, hint) ->
                     val cell = FrameLayout(context).apply {
-                        val keyBg = GradientDrawable().apply {
-                            setColor(palette.keyBg)
-                            cornerRadius = radiusPx.toFloat()
-                            if (settings.showKeyBorder) {
-                                setStroke(dp(context, 1), palette.borderColor)
-                            }
-                        }
-                        background = keyBg
-                        elevation = if (settings.showKeyShadow) dp(context, 2).toFloat() else 0f
+                        background = buildPreviewKeyDrawable(
+                            context = context,
+                            baseColor = palette.keyBg,
+                            borderColor = palette.borderColor,
+                            cornerRadiusPx = radiusPx.toFloat(),
+                            showBorder = settings.showKeyBorder,
+                            is3dKeys = palette.is3dKeys
+                        )
+                        elevation = if (settings.showKeyShadow || palette.is3dKeys) dp(context, 2).toFloat() else 0f
                         setPadding(dp(context, settings.keyPaddingDp), dp(context, 2), dp(context, settings.keyPaddingDp), dp(context, 2))
                     }
                     val mainTv = TextView(context).apply {
@@ -245,7 +249,7 @@ object KeyboardPreviewHelper {
             Triple("?১২৩", 1.2f, palette.specialBg),
             Triple("EN", 1.0f, palette.specialBg),
             Triple("বাংলা", 1.1f, palette.specialBg),
-            Triple("PROBHAT FERI", 2.8f, palette.keyBg),
+            Triple("প্রভাতফেরী", 2.8f, palette.keyBg),
             Triple("↵", 1.2f, palette.enterBg)
         )
         bottomItems.forEachIndexed { idx, (label, weight, bg) ->
@@ -260,14 +264,15 @@ object KeyboardPreviewHelper {
                 gravity = Gravity.CENTER
                 maxLines = 1
                 ellipsize = TextUtils.TruncateAt.END
-                background = GradientDrawable().apply {
-                    setColor(bg)
-                    cornerRadius = radiusPx.toFloat()
-                    if (settings.showKeyBorder && !isEnter) {
-                        setStroke(dp(context, 1), palette.borderColor)
-                    }
-                }
-                elevation = if (settings.showKeyShadow) dp(context, 2).toFloat() else 0f
+                background = buildPreviewKeyDrawable(
+                    context = context,
+                    baseColor = bg,
+                    borderColor = palette.borderColor,
+                    cornerRadiusPx = radiusPx.toFloat(),
+                    showBorder = settings.showKeyBorder && !isEnter,
+                    is3dKeys = palette.is3dKeys
+                )
+                elevation = if (settings.showKeyShadow || palette.is3dKeys) dp(context, 2).toFloat() else 0f
             }
             bottomRow.addView(tv, LinearLayout.LayoutParams(0, dp(context, 32), weight).apply {
                 if (idx < bottomItems.lastIndex) marginEnd = spacingPx
@@ -318,11 +323,14 @@ object KeyboardPreviewHelper {
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                     typeface = fontManager.resolveTypeface(ch, KeyFontRole.BENGALI, 500)
                     gravity = Gravity.CENTER
-                    background = GradientDrawable().apply {
-                        setColor(keyBg)
-                        cornerRadius = dp(context, 6).toFloat()
-                        setStroke(1, borderCol)
-                    }
+                    background = buildPreviewKeyDrawable(
+                        context = context,
+                        baseColor = keyBg,
+                        borderColor = borderCol,
+                        cornerRadiusPx = dp(context, 6).toFloat(),
+                        showBorder = true,
+                        is3dKeys = theme.is3dKeys
+                    )
                 }
                 row.addView(key, LinearLayout.LayoutParams(0, dp(context, 24), 1f).apply {
                     if (cIdx < chars.lastIndex) marginEnd = dp(context, 4)
@@ -337,6 +345,60 @@ object KeyboardPreviewHelper {
         }
         frame.addView(col)
         return frame
+    }
+
+    private fun buildPreviewKeyDrawable(
+        context: Context,
+        baseColor: Int,
+        borderColor: Int,
+        cornerRadiusPx: Float,
+        showBorder: Boolean,
+        is3dKeys: Boolean
+    ): Drawable {
+        if (!is3dKeys) {
+            return GradientDrawable().apply {
+                setColor(baseColor)
+                cornerRadius = cornerRadiusPx
+                if (showBorder) {
+                    setStroke(dp(context, 1), borderColor)
+                }
+            }
+        }
+        val baseLayer = GradientDrawable().apply {
+            setColor(shadeColor(baseColor, 0.56f))
+            cornerRadius = cornerRadiusPx
+            setStroke(dp(context, 1), borderColor)
+        }
+        val topLayer = GradientDrawable(
+            GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(
+                tintColor(baseColor, 0.14f),
+                baseColor,
+                shadeColor(baseColor, 0.90f)
+            )
+        ).apply {
+            cornerRadius = cornerRadiusPx
+            setStroke(dp(context, 1), tintColor(baseColor, 0.22f))
+        }
+        return LayerDrawable(arrayOf(baseLayer, topLayer)).apply {
+            setLayerInset(1, 0, 0, 0, dp(context, 2))
+        }
+    }
+
+    private fun tintColor(color: Int, factor: Float): Int {
+        val a = Color.alpha(color)
+        val r = (Color.red(color) + (255 - Color.red(color)) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) + (255 - Color.green(color)) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) + (255 - Color.blue(color)) * factor).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
+    }
+
+    private fun shadeColor(color: Int, factor: Float): Int {
+        val a = Color.alpha(color)
+        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        return Color.argb(a, r, g, b)
     }
 
     private fun parseHex(hex: String, fallback: Int): Int {

@@ -268,4 +268,10 @@
     <string name="clipboard_sensitive_hidden">নিরাপত্তার কারণে পাসওয়ার্ড ফিল্ডে ক্লিপবোর্ড প্রদর্শিত হচ্ছে না।</string>
     <string name="recent_symbols_empty">এখনও কোনো চিহ্ন ব্যবহার করা হয়নি। অন্য ক্যাটাগরি থেকে চিহ্ন টাইপ করুন।</string>
     <string name="recent_emojis_empty">এখনও কোনো ইমোজি ব্যবহার করা হয়নি।</string>
+
+    <!-- Two-Stage Splash -->
+    <string name="splash_app_name_bn">প্রভাতফেরী</string>
+    <string name="splash_powered_by">Powered by</string>
+    <string name="splash_studio_name">Alpha 10 Dev Studio</string>
+    <string name="splash_skip">Skip</string>
 </resources>

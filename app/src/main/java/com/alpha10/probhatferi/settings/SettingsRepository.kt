@@ -82,6 +82,7 @@ class SettingsRepository(private val context: Context) {
         val ACTIVE_THEME_ID = stringPreferencesKey("active_theme_id")
         val SAVED_CUSTOM_THEMES_JSON = stringPreferencesKey("saved_custom_themes_json")
         val BUILDER_THEME_JSON = stringPreferencesKey("builder_theme_json")
+        val DEFAULT_3D_SEEDED = booleanPreferencesKey("default_3d_keys_seeded")
 
         val DEFAULT_LANGUAGE = stringPreferencesKey("default_language")
         val AVAILABLE_LANGUAGE_ORDER = stringPreferencesKey("available_language_order")
@@ -124,7 +125,7 @@ class SettingsRepository(private val context: Context) {
                     ),
                 developerCombosEnabled = prefs[Keys.DEV_COMBOS_ENABLED] ?: true,
                 spaceSwipeLanguageSwitch = prefs[Keys.SPACE_SWIPE_LANG] ?: true,
-                hapticFeedbackEnabled = prefs[Keys.HAPTIC_ENABLED] ?: true,
+                hapticFeedbackEnabled = prefs[Keys.HAPTIC_ENABLED] ?: false,
                 keypressSoundEnabled = prefs[Keys.SOUND_ENABLED] ?: false,
                 autoShiftReset = prefs[Keys.AUTO_SHIFT_RESET] ?: true,
                 capsLockEnabled = prefs[Keys.CAPS_LOCK_ENABLED] ?: true,
@@ -465,6 +466,18 @@ class SettingsRepository(private val context: Context) {
     }
 
     // Themes & Custom Builder
+    suspend fun ensureDefaultThemesSeeded() {
+        context.probhatSettingsDataStore.edit { prefs ->
+            if (prefs[Keys.DEFAULT_3D_SEEDED] == true) return@edit
+            val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).toMutableList()
+            if (current.none { it.id == ThemePresetCatalog.DEFAULT_3D_THEME_ID }) {
+                current.add(ThemePresetCatalog.THREE_D_KEYS_THEME)
+                prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(current)
+            }
+            prefs[Keys.DEFAULT_3D_SEEDED] = true
+        }
+    }
+
     suspend fun setActiveThemeId(themeId: String) {
         context.probhatSettingsDataStore.edit { it[Keys.ACTIVE_THEME_ID] = themeId }
     }
@@ -688,7 +701,9 @@ class SettingsRepository(private val context: Context) {
             val savedRecentEmojis = prefs[Keys.RECENT_EMOJIS_JSON]
             val savedCustomThemes = prefs[Keys.SAVED_CUSTOM_THEMES_JSON]
             val savedBuilderTheme = prefs[Keys.BUILDER_THEME_JSON]
+            val savedSeedFlag = prefs[Keys.DEFAULT_3D_SEEDED] ?: true
             prefs.clear()
+            prefs[Keys.DEFAULT_3D_SEEDED] = savedSeedFlag
             if (!savedRecentSymbols.isNullOrBlank()) {
                 prefs[Keys.RECENT_SYMBOLS_JSON] = savedRecentSymbols
             }

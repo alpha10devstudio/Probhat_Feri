@@ -21,4 +21,5 @@
     <color name="status_warn">#B45309</color>
     <color name="bottom_nav_border">#E2E8F0</color>
     <color name="preview_frame_bg">#0F172A</color>
+    <color name="splash_bg">#FFFBF2</color>
 </resources>

@@ -12,7 +12,7 @@ object ProbhatBanglaLayout {
     const val HASANTA = "\u09CD"
     const val DANDA = "।"
 
-    val BENGALI_DIGITS: List<String> = listOf("০", "১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯")
+    val BENGALI_DIGITS: List<String> = listOf("১", "২", "৩", "৪", "৫", "৬", "৭", "৮", "৯", "০")
 
     val ROW_1_CODES: List<String> = listOf(
         "KeyQ", "KeyW", "KeyE", "KeyR", "KeyT", "KeyY", "KeyU", "KeyI", "KeyO", "KeyP"

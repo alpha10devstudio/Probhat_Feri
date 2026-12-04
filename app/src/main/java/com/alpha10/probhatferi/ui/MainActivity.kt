@@ -138,6 +138,9 @@ class MainActivity : AppCompatActivity() {
         setupMoreListeners()
 
         selectTab(currentTab)
+        lifecycleScope.launch {
+            settingsRepository.ensureDefaultThemesSeeded()
+        }
         observeSettings()
         handleMicPermissionIntent(intent)
     }
