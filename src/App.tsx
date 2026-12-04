@@ -93,6 +93,7 @@ const PROJECT_FILES = [
   'app/src/main/java/com/alpha10/probhatferi/ime/ProbhatFeriImeService.kt',
   'app/src/main/java/com/alpha10/probhatferi/ui/KeyboardPreviewHelper.kt',
   'app/src/main/java/com/alpha10/probhatferi/ui/LearningCenterDialog.kt',
+  'app/src/main/java/com/alpha10/probhatferi/ui/DawnProgressView.kt',
   'app/src/main/java/com/alpha10/probhatferi/ui/SunriseCanvasView.kt',
   'app/src/main/java/com/alpha10/probhatferi/ui/SplashActivity.kt',
   'app/src/main/java/com/alpha10/probhatferi/ui/ThemeDialogs.kt',

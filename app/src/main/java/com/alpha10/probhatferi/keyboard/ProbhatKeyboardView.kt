@@ -147,6 +147,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     init {
         orientation = VERTICAL
+        isHapticFeedbackEnabled = true
         setPadding(dp(4), dp(4), dp(4), dp(6))
         addView(
             contextRowContainer,
@@ -851,15 +852,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 val bnDigit = ProbhatBanglaLayout.BENGALI_DIGITS[i]
                 val enDigit = EnglishLayout.DIGITS_NORMAL[i]
                 val enShift = EnglishLayout.DIGITS_SHIFT[i]
+                val isOppositeDigitSwitch = language == KeyboardLanguage.BENGALI || !shifted
                 val primary = when {
                     language == KeyboardLanguage.BENGALI -> bnDigit
                     shifted -> enShift
                     else -> enDigit
                 }
-                val directShiftAlt = if (language == KeyboardLanguage.ENGLISH) {
-                    if (shifted) enDigit else enShift
-                } else {
-                    null
+                val directShiftAlt = when {
+                    language == KeyboardLanguage.BENGALI -> enDigit
+                    !shifted -> bnDigit
+                    else -> enDigit
                 }
                 numRow.addView(
                     buildTextKey(
@@ -874,6 +876,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         textSizeOverrideSp = numSizeSp,
                         enablePreviewBubble = true,
                         bgColorOverride = colors.numberKeyBg,
+                        alwaysAllowDirectLongPress = isOppositeDigitSwitch,
+                        commitLongPressAsPlainText = isOppositeDigitSwitch,
                         onTap = {
                             listener?.onCommitText(primary)
                             afterCharacterTap()
@@ -978,24 +982,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 KeyFontRole.ENGLISH
             }
             for (i in 0 until 10) {
-                val digit = if (language == KeyboardLanguage.BENGALI) {
-                    ProbhatBanglaLayout.BENGALI_DIGITS[i]
-                } else {
-                    EnglishLayout.DIGITS_NORMAL[i]
-                }
+                val bnDigit = ProbhatBanglaLayout.BENGALI_DIGITS[i]
+                val enDigit = EnglishLayout.DIGITS_NORMAL[i]
+                val digit = if (language == KeyboardLanguage.BENGALI) bnDigit else enDigit
+                val oppositeDigit = ProbhatBanglaLayout.pairedOppositeDigit(digit)
                 numRow.addView(
                     buildTextKey(
                         label = digit,
-                        hint = null,
+                        hint = oppositeDigit,
                         keyId = null,
                         isSpecial = true,
                         fontRole = numRole,
                         colors = colors,
-                        directShiftChar = null,
+                        directShiftChar = oppositeDigit,
                         comboPopupOptions = emptyList(),
                         textSizeOverrideSp = settings.symbolSizeSp.toFloat(),
                         enablePreviewBubble = true,
                         bgColorOverride = colors.numberKeyBg,
+                        alwaysAllowDirectLongPress = true,
+                        commitLongPressAsPlainText = true,
                         onTap = { listener?.onCommitText(digit) }
                     ),
                     LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
@@ -1736,6 +1741,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         textSizeOverrideSp: Float? = null,
         enablePreviewBubble: Boolean = true,
         bgColorOverride: Int? = null,
+        alwaysAllowDirectLongPress: Boolean = false,
+        commitLongPressAsPlainText: Boolean = false,
         onTap: () -> Unit
     ): View {
         val baseColor = bgColorOverride ?: if (isSpecial) colors.specialBg else colors.keyBg
@@ -1819,6 +1826,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             directShiftChar = directShiftChar,
             comboPopupOptions = comboPopupOptions,
             colors = colors,
+            alwaysAllowDirectLongPress = alwaysAllowDirectLongPress,
+            commitLongPressAsPlainText = commitLongPressAsPlainText,
             onTap = onTap
         )
         return container
@@ -1961,6 +1970,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         colors: ThemeColors,
         isDeleteSound: Boolean = false,
         isEnterSound: Boolean = false,
+        alwaysAllowDirectLongPress: Boolean = false,
+        commitLongPressAsPlainText: Boolean = false,
         onLongPressAction: (() -> Unit)? = null,
         onTap: () -> Unit
     ) {
@@ -1981,8 +1992,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val boundsGrace = dp(6)
 
         val hasComboPopup = comboPopupOptions.isNotEmpty()
-        val hasDirectShift = !hasComboPopup && !directShiftChar.isNullOrEmpty() && settings.directShiftLongPressEnabled
+        val hasDirectShift = !hasComboPopup &&
+            !directShiftChar.isNullOrEmpty() &&
+            (settings.directShiftLongPressEnabled || alwaysAllowDirectLongPress)
         val canLongPress = onLongPressAction != null || hasComboPopup || hasDirectShift
+        val holdDelayMs = if (alwaysAllowDirectLongPress) {
+            settings.longPressDelayMs.coerceAtLeast(300).toLong()
+        } else {
+            settings.longPressDelayMs.toLong()
+        }
 
         val longPressRunnable = Runnable {
             if (pointerCancelled) return@Runnable
@@ -2018,11 +2036,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                             isSecondaryHighlight = true
                         )
                     }
-                    if (displayMode == DisplayPanelMode.SYMBOL) {
-                        listener?.onCommitSymbol(directShiftChar)
-                    } else {
+                    if (commitLongPressAsPlainText || displayMode != DisplayPanelMode.SYMBOL) {
                         listener?.onCommitText(directShiftChar)
-                        afterCharacterTap()
+                        if (displayMode != DisplayPanelMode.SYMBOL) {
+                            afterCharacterTap()
+                        }
+                    } else {
+                        listener?.onCommitSymbol(directShiftChar)
                     }
                 }
             }
@@ -2072,7 +2092,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         onTap()
                         handler.postDelayed(repeatRunnable, 360L)
                     } else if (canLongPress) {
-                        handler.postDelayed(longPressRunnable, settings.longPressDelayMs.toLong())
+                        handler.postDelayed(longPressRunnable, holdDelayMs)
                     }
                     true
                 }

@@ -1,16 +1,20 @@
 package com.alpha10.probhatferi.keyboard
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.SoundPool
 import android.os.Build
 import android.os.SystemClock
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
 import java.util.concurrent.Executors
@@ -21,8 +25,9 @@ import kotlin.math.sin
 /**
  * Reliable, low-latency keypress sound & haptic feedback controller.
  * Uses pre-synthesized short PCM clicks loaded in SoundPool (with AudioManager fallback)
- * and Vibrator/VibratorManager (with HapticFeedbackConstants fallback) so feedback works
- * consistently across Android versions and OEM ROMs while respecting system ringer mode.
+ * and VibratorManager/Vibrator with USAGE_TOUCH attributes (API 33+) / AudioAttributes
+ * (API 26-32) so haptic feedback works reliably on Android 8-14+ OEM ROMs while
+ * gracefully no-oping on devices without vibration hardware.
  */
 class KeyFeedbackController(context: Context) {
 
@@ -31,13 +36,18 @@ class KeyFeedbackController(context: Context) {
         appContext.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     }
     private val vibrator: Vibrator? by lazy {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-            vm?.defaultVibrator
-        } else {
-            @Suppress("DEPRECATION")
-            appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-        }
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = appContext.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                appContext.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            }
+        }.getOrNull()
+    }
+    private val hasHardwareVibrator: Boolean by lazy {
+        runCatching { vibrator?.hasVibrator() == true }.getOrDefault(false)
     }
 
     private var soundPool: SoundPool? = null
@@ -132,35 +142,62 @@ class KeyFeedbackController(context: Context) {
 
     fun playKeyVibration(view: View) {
         if (released) return
-        val am = audioManager
-        if (am != null && am.ringerMode == AudioManager.RINGER_MODE_SILENT) {
-            return
-        }
 
         val now = SystemClock.uptimeMillis()
         if (now - lastHapticAtMs < MIN_GAP_MS) return
         lastHapticAtMs = now
 
         val vib = vibrator
-        if (vib != null && vib.hasVibrator()) {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            appContext,
+            Manifest.permission.VIBRATE
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (vib != null && hasHardwareVibrator && hasPerm) {
             val didVibrate = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    val amplitude = if (vib.hasAmplitudeControl()) 110 else VibrationEffect.DEFAULT_AMPLITUDE
-                    vib.vibrate(VibrationEffect.createOneShot(18L, amplitude))
-                } else {
-                    @Suppress("DEPRECATION")
-                    vib.vibrate(18L)
+                when {
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
+                        val amplitude = if (vib.hasAmplitudeControl()) 195 else VibrationEffect.DEFAULT_AMPLITUDE
+                        val effect = VibrationEffect.createOneShot(KEY_VIBRATION_MS, amplitude)
+                        val attrs = VibrationAttributes.Builder()
+                            .setUsage(VibrationAttributes.USAGE_TOUCH)
+                            .build()
+                        vib.vibrate(effect, attrs)
+                    }
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
+                        val amplitude = if (vib.hasAmplitudeControl()) 195 else VibrationEffect.DEFAULT_AMPLITUDE
+                        val effect = VibrationEffect.createOneShot(KEY_VIBRATION_MS, amplitude)
+                        val audioAttrs = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        @Suppress("DEPRECATION")
+                        vib.vibrate(effect, audioAttrs)
+                    }
+                    else -> {
+                        val audioAttrs = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        @Suppress("DEPRECATION")
+                        vib.vibrate(KEY_VIBRATION_MS, audioAttrs)
+                    }
                 }
                 true
             }.getOrDefault(false)
             if (didVibrate) return
         }
 
-        @Suppress("DEPRECATION")
-        view.performHapticFeedback(
-            HapticFeedbackConstants.KEYBOARD_TAP,
-            HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
-        )
+        // Graceful view-level fallback (never throws even if device lacks vibrator)
+        if (hasHardwareVibrator) {
+            runCatching {
+                @Suppress("DEPRECATION")
+                view.performHapticFeedback(
+                    HapticFeedbackConstants.KEYBOARD_TAP,
+                    HapticFeedbackConstants.FLAG_IGNORE_VIEW_SETTING or HapticFeedbackConstants.FLAG_IGNORE_GLOBAL_SETTING
+                )
+            }
+        }
     }
 
     fun release() {
@@ -206,9 +243,9 @@ class KeyFeedbackController(context: Context) {
         writeIntLE(4, 36 + dataBytes)
         writeStr(8, "WAVE")
         writeStr(12, "fmt ")
-        writeIntLE(16, 16) // PCM chunk size
-        writeShortLE(20, 1) // PCM format
-        writeShortLE(22, 1) // Mono
+        writeIntLE(16, 16)
+        writeShortLE(20, 1)
+        writeShortLE(22, 1)
         writeIntLE(24, sampleRate)
         writeIntLE(28, sampleRate * 2)
         writeShortLE(32, 2)
@@ -230,5 +267,6 @@ class KeyFeedbackController(context: Context) {
 
     companion object {
         private const val MIN_GAP_MS = 18L
+        private const val KEY_VIBRATION_MS = 26L
     }
 }

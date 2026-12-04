@@ -120,4 +120,12 @@ object ProbhatBanglaLayout {
     fun displayLabel(char: String): String {
         return if (isCombiningMark(char)) DOTTED_CIRCLE + char else char
     }
+
+    fun pairedOppositeDigit(digit: String): String? {
+        val bnIndex = BENGALI_DIGITS.indexOf(digit)
+        if (bnIndex >= 0) return EnglishLayout.DIGITS_NORMAL[bnIndex]
+        val enIndex = EnglishLayout.DIGITS_NORMAL.indexOf(digit)
+        if (enIndex >= 0) return BENGALI_DIGITS[enIndex]
+        return null
+    }
 }

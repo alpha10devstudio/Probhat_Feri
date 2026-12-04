@@ -3,110 +3,70 @@
     android:id="@+id/splashRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="#FFFBF2">
+    android:background="@drawable/bg_splash_dawn">
 
-    <!-- Stage 1: Minimal Sunrise Splash Screen -->
-    <FrameLayout
-        android:id="@+id/stageOneContainer"
+    <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@drawable/bg_splash_dawn">
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="32dp"
+        android:paddingBottom="36dp">
 
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:gravity="center_horizontal"
-            android:orientation="vertical"
-            android:paddingHorizontal="32dp"
-            android:paddingBottom="32dp">
-
-            <com.alpha10.probhatferi.ui.SunriseCanvasView
-                android:id="@+id/sunriseView"
-                android:layout_width="176dp"
-                android:layout_height="122dp" />
-
-            <TextView
-                android:id="@+id/tvSplashAppName"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:gravity="center"
-                android:includeFontPadding="true"
-                android:text="@string/splash_app_name_bn"
-                android:textColor="@color/app_text_primary"
-                android:textSize="30sp"
-                android:textStyle="bold" />
-
-            <ProgressBar
-                android:id="@+id/pbSplashInit"
-                style="@android:style/Widget.ProgressBar.Horizontal"
-                android:layout_width="196dp"
-                android:layout_height="5dp"
-                android:layout_marginTop="20dp"
-                android:indeterminate="false"
-                android:max="100"
-                android:progress="0"
-                android:progressDrawable="@drawable/bg_splash_progress" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:id="@+id/splashBottomBranding"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom|center_horizontal"
-            android:gravity="center_horizontal"
-            android:orientation="vertical"
-            android:paddingHorizontal="24dp"
-            android:paddingBottom="28dp">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:gravity="center"
-                android:text="@string/splash_powered_by"
-                android:textColor="@color/app_text_secondary"
-                android:textSize="11sp" />
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:gravity="center"
-                android:letterSpacing="0.03"
-                android:text="@string/splash_studio_name"
-                android:textColor="@color/app_text_primary"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-    </FrameLayout>
-
-    <!-- Stage 2: Full-Screen Center-Cropped Video Playback -->
-    <FrameLayout
-        android:id="@+id/stageTwoContainer"
-        android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:alpha="0"
-        android:background="#000000"
-        android:visibility="gone">
-
-        <TextureView
-            android:id="@+id/videoTextureView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
+        <com.alpha10.probhatferi.ui.SunriseCanvasView
+            android:id="@+id/sunriseView"
+            android:layout_width="196dp"
+            android:layout_height="136dp" />
 
         <ImageView
-            android:id="@+id/btnSkipVideo"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:layout_gravity="top|end"
-            android:layout_marginTop="16dp"
-            android:layout_marginEnd="16dp"
-            android:alpha="0"
-            android:contentDescription="@string/splash_skip"
-            android:padding="9dp"
-            android:src="@drawable/ic_close"
-            android:visibility="gone" />
-    </FrameLayout>
+            android:id="@+id/ivSplashTypography"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="14dp"
+            android:adjustViewBounds="true"
+            android:contentDescription="@string/app_name"
+            android:maxWidth="248dp"
+            android:maxHeight="92dp"
+            android:scaleType="fitCenter"
+            android:src="@drawable/prabhatferi_typography" />
+
+        <com.alpha10.probhatferi.ui.DawnProgressView
+            android:id="@+id/pbSplashInit"
+            android:layout_width="210dp"
+            android:layout_height="7dp"
+            android:layout_marginTop="24dp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/splashBottomBranding"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:gravity="center_horizontal"
+        android:orientation="vertical"
+        android:paddingHorizontal="24dp"
+        android:paddingBottom="28dp">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center"
+            android:text="@string/splash_powered_by"
+            android:textColor="@color/app_text_secondary"
+            android:textSize="11sp" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:gravity="center"
+            android:letterSpacing="0.03"
+            android:text="@string/splash_studio_name"
+            android:textColor="@color/app_text_primary"
+            android:textSize="13sp"
+            android:textStyle="bold" />
+    </LinearLayout>
 
 </FrameLayout>

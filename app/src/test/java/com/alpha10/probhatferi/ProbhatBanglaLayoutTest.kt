@@ -37,6 +37,20 @@ class ProbhatBanglaLayoutTest {
     }
 
     @Test
+    fun pairedOppositeDigitHoldMappingCoversAllDigits() {
+        val pairs = listOf(
+            "১" to "1", "২" to "2", "৩" to "3", "৪" to "4", "৫" to "5",
+            "৬" to "6", "৭" to "7", "৮" to "8", "৯" to "9", "০" to "0"
+        )
+        pairs.forEach { (bn, en) ->
+            assertEquals(en, ProbhatBanglaLayout.pairedOppositeDigit(bn))
+            assertEquals(bn, ProbhatBanglaLayout.pairedOppositeDigit(en))
+        }
+        assertNull(ProbhatBanglaLayout.pairedOppositeDigit("ক"))
+        assertNull(ProbhatBanglaLayout.pairedOppositeDigit("A"))
+    }
+
+    @Test
     fun allTenKarsAndSpecialModificationsAreMappedDirectly() {
         assertEquals("ঁ", ProbhatBanglaLayout.KEYS.getValue("KeyZ").base)
         assertEquals("ঃ", ProbhatBanglaLayout.KEYS.getValue("KeyZ").shift)
