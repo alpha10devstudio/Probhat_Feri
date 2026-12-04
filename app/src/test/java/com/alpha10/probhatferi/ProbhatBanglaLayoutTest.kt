@@ -1,12 +1,16 @@
 package com.alpha10.probhatferi
 
+import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.KeyboardLanguage
+import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.typing.InputConnectionHelper
 import com.alpha10.probhatferi.typing.UnicodeComposer
 import com.alpha10.probhatferi.typing.WordSuggestionEngine
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -124,6 +128,63 @@ class ProbhatBanglaLayoutTest {
         val kto = UnicodeComposer.composeBengaliInput("ক্তে", "া")
         assertEquals(1, kto.deleteBefore)
         assertEquals("ো", kto.commitText)
+    }
+
+    @Test
+    fun preKarFollowedByHasantaAndKarResolvesToIndependentVowelAfterPreKar() {
+        // Simulates typing ক + ি + ্ + ো -> buffer after step 3 is "ক্ি"
+        val stepKio = UnicodeComposer.composeBengaliInput("ক্ি", "\u09CB")
+        assertEquals(2, stepKio.deleteBefore)
+        assertEquals("\u09BFও", stepKio.commitText)
+
+        // Conjunct base: ক্ষ + ি + ্ + ো -> buffer before ো is "ক্ষ্ি" -> "ক্ষিও"
+        val stepKshio = UnicodeComposer.composeBengaliInput("ক্ষ্ি", "\u09CB")
+        assertEquals(2, stepKshio.deleteBefore)
+        assertEquals("\u09BFও", stepKshio.commitText)
+
+        // All 10 kars resolve cleanly after ি/ে/ৈ + ্
+        val karToVowel = listOf(
+            "\u09BE" to "আ",
+            "\u09BF" to "ই",
+            "\u09C0" to "ঈ",
+            "\u09C1" to "উ",
+            "\u09C2" to "ঊ",
+            "\u09C3" to "ঋ",
+            "\u09C7" to "এ",
+            "\u09C8" to "ঐ",
+            "\u09CB" to "ও",
+            "\u09CC" to "ঔ"
+        )
+        karToVowel.forEach { (kar, expectedVowel) ->
+            val res = UnicodeComposer.composeBengaliInput("ক্ি", kar)
+            assertEquals(2, res.deleteBefore)
+            assertEquals("\u09BF$expectedVowel", res.commitText)
+        }
+
+        // Other pre-kars (ে and ৈ) also preserve the pre-kar and emit the independent vowel
+        val beA = UnicodeComposer.composeBengaliInput("ব্ে", "া")
+        assertEquals(2, beA.deleteBefore)
+        assertEquals("\u09C7আ", beA.commitText)
+
+        val kaiO = UnicodeComposer.composeBengaliInput("ক্ৈ", "\u09CB")
+        assertEquals(2, kaiO.deleteBefore)
+        assertEquals("\u09C8ও", kaiO.commitText)
+    }
+
+    @Test
+    fun themePresetCatalogResolvesPresetsAndCustomThemes() {
+        assertNull(ThemePresetCatalog.resolveActiveTheme(ThemePresetCatalog.DEFAULT_PRESET_ID, emptyList()))
+        assertEquals("Default", ThemePresetCatalog.resolveDisplayName(ThemePresetCatalog.DEFAULT_PRESET_ID, emptyList()))
+
+        val darkBlue = ThemePresetCatalog.resolveActiveTheme("preset_dark_blue", emptyList())
+        assertNotNull(darkBlue)
+        assertEquals("Dark Blue", darkBlue?.name)
+
+        val custom = CustomThemeConfig(id = "custom_1", name = "Monsoon Night")
+        val resolvedCustom = ThemePresetCatalog.resolveActiveTheme("custom_1", listOf(custom))
+        assertEquals(custom, resolvedCustom)
+        assertEquals("Monsoon Night", ThemePresetCatalog.resolveDisplayName("custom_1", listOf(custom)))
+        assertEquals("Default", ThemePresetCatalog.resolveDisplayName("missing_id", listOf(custom)))
     }
 
     @Test

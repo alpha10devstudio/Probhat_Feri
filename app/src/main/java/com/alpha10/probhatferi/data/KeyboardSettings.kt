@@ -37,10 +37,23 @@ data class KeyboardSettings(
     val englishFontSizeSp: Int = DEFAULT_ENGLISH_FONT_SIZE_SP,
     val symbolSizeSp: Int = DEFAULT_SYMBOL_FONT_SIZE_SP,
     val keyFontWeight: KeyFontWeightOption = KeyFontWeightOption.REGULAR,
+    val bengaliFontWeight: KeyFontWeightOption = KeyFontWeightOption.REGULAR,
+    val englishFontWeight: KeyFontWeightOption = KeyFontWeightOption.REGULAR,
+    val showKeyBorder: Boolean = false,
+    val showKeyShadow: Boolean = false,
+    val showSecondaryLabels: Boolean = true,
     val previewBubbleTextSizeSp: Int = DEFAULT_PREVIEW_TEXT_SIZE_SP,
     val previewBubbleVerticalOffsetDp: Int = DEFAULT_PREVIEW_OFFSET_DP,
     val toolbarHeightDp: Int = 40,
     val contextRowHeightDp: Int = 36,
+
+    // Themes
+    val activeThemeId: String = ThemePresetCatalog.DEFAULT_PRESET_ID,
+    val savedCustomThemes: List<CustomThemeConfig> = emptyList(),
+    val builderTheme: CustomThemeConfig = CustomThemeConfig(
+        id = "builder_draft",
+        name = "My Custom Theme"
+    ),
 
     // Language
     val defaultLanguage: KeyboardLanguage = KeyboardLanguage.BENGALI,
@@ -58,6 +71,7 @@ data class KeyboardSettings(
     val recentEmojis: List<String> = emptyList(),
 
     // Clipboard
+    val clipboardEnabled: Boolean = true,
     val clipboardHistoryLimit: Int = 20,
     val clipboardAutoDeleteHours: Int = 0,
 

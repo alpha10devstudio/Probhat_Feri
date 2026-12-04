@@ -10,12 +10,16 @@ import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.alpha10.probhatferi.data.BracketPairMode
+import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.ExtraSymbolItem
 import com.alpha10.probhatferi.data.KeyFontWeightOption
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
 import com.alpha10.probhatferi.data.LanguageOrder
+import com.alpha10.probhatferi.data.ThemeCodec
+import com.alpha10.probhatferi.data.ThemeImageStorage
+import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.data.VoiceLanguageMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -65,10 +69,19 @@ class SettingsRepository(private val context: Context) {
         val ENGLISH_FONT_SIZE_SP = intPreferencesKey("english_font_size_sp")
         val SYMBOL_SIZE_SP = intPreferencesKey("symbol_size_sp")
         val KEY_FONT_WEIGHT = stringPreferencesKey("key_font_weight")
+        val BENGALI_FONT_WEIGHT = stringPreferencesKey("bengali_font_weight")
+        val ENGLISH_FONT_WEIGHT = stringPreferencesKey("english_font_weight")
+        val SHOW_KEY_BORDER = booleanPreferencesKey("show_key_border")
+        val SHOW_KEY_SHADOW = booleanPreferencesKey("show_key_shadow")
+        val SHOW_SECONDARY_LABELS = booleanPreferencesKey("show_secondary_labels")
         val PREVIEW_BUBBLE_TEXT_SIZE_SP = intPreferencesKey("preview_bubble_text_size_sp")
         val PREVIEW_BUBBLE_OFFSET_DP = intPreferencesKey("preview_bubble_offset_dp")
         val TOOLBAR_HEIGHT_DP = intPreferencesKey("toolbar_height_dp")
         val CONTEXT_ROW_HEIGHT_DP = intPreferencesKey("context_row_height_dp")
+
+        val ACTIVE_THEME_ID = stringPreferencesKey("active_theme_id")
+        val SAVED_CUSTOM_THEMES_JSON = stringPreferencesKey("saved_custom_themes_json")
+        val BUILDER_THEME_JSON = stringPreferencesKey("builder_theme_json")
 
         val DEFAULT_LANGUAGE = stringPreferencesKey("default_language")
         val AVAILABLE_LANGUAGE_ORDER = stringPreferencesKey("available_language_order")
@@ -83,6 +96,7 @@ class SettingsRepository(private val context: Context) {
         val RECENT_SYMBOLS_JSON = stringPreferencesKey("recent_symbols_json")
         val RECENT_EMOJIS_JSON = stringPreferencesKey("recent_emojis_json")
 
+        val CLIPBOARD_ENABLED = booleanPreferencesKey("clipboard_enabled")
         val CLIPBOARD_LIMIT = intPreferencesKey("clipboard_limit")
         val CLIPBOARD_AUTO_DELETE_HOURS = intPreferencesKey("clipboard_auto_delete_hours")
 
@@ -174,6 +188,15 @@ class SettingsRepository(private val context: Context) {
                 keyFontWeight = prefs[Keys.KEY_FONT_WEIGHT]?.let {
                     runCatching { KeyFontWeightOption.valueOf(it) }.getOrNull()
                 } ?: KeyFontWeightOption.REGULAR,
+                bengaliFontWeight = (prefs[Keys.BENGALI_FONT_WEIGHT] ?: prefs[Keys.KEY_FONT_WEIGHT])?.let {
+                    runCatching { KeyFontWeightOption.valueOf(it) }.getOrNull()
+                } ?: KeyFontWeightOption.REGULAR,
+                englishFontWeight = (prefs[Keys.ENGLISH_FONT_WEIGHT] ?: prefs[Keys.KEY_FONT_WEIGHT])?.let {
+                    runCatching { KeyFontWeightOption.valueOf(it) }.getOrNull()
+                } ?: KeyFontWeightOption.REGULAR,
+                showKeyBorder = prefs[Keys.SHOW_KEY_BORDER] ?: false,
+                showKeyShadow = prefs[Keys.SHOW_KEY_SHADOW] ?: false,
+                showSecondaryLabels = prefs[Keys.SHOW_SECONDARY_LABELS] ?: true,
                 previewBubbleTextSizeSp = (prefs[Keys.PREVIEW_BUBBLE_TEXT_SIZE_SP]
                     ?: KeyboardSettings.DEFAULT_PREVIEW_TEXT_SIZE_SP)
                     .coerceIn(
@@ -188,6 +211,11 @@ class SettingsRepository(private val context: Context) {
                     ),
                 toolbarHeightDp = (prefs[Keys.TOOLBAR_HEIGHT_DP] ?: 40).coerceIn(32, 56),
                 contextRowHeightDp = (prefs[Keys.CONTEXT_ROW_HEIGHT_DP] ?: 36).coerceIn(28, 52),
+
+                activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: ThemePresetCatalog.DEFAULT_PRESET_ID,
+                savedCustomThemes = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]),
+                builderTheme = ThemeCodec.decodeTheme(prefs[Keys.BUILDER_THEME_JSON])
+                    ?: CustomThemeConfig(id = "builder_draft", name = "My Custom Theme"),
 
                 defaultLanguage = prefs[Keys.DEFAULT_LANGUAGE]?.let {
                     runCatching { KeyboardLanguage.valueOf(it) }.getOrNull()
@@ -208,6 +236,7 @@ class SettingsRepository(private val context: Context) {
                 recentSymbols = decodeRecentSymbols(prefs[Keys.RECENT_SYMBOLS_JSON]),
                 recentEmojis = decodeStringList(prefs[Keys.RECENT_EMOJIS_JSON]),
 
+                clipboardEnabled = prefs[Keys.CLIPBOARD_ENABLED] ?: true,
                 clipboardHistoryLimit = (prefs[Keys.CLIPBOARD_LIMIT] ?: 20).coerceIn(5, 50),
                 clipboardAutoDeleteHours = prefs[Keys.CLIPBOARD_AUTO_DELETE_HOURS] ?: 0,
                 developerDiagnosticMode = prefs[Keys.DEVELOPER_DIAGNOSTIC_MODE] ?: false
@@ -367,7 +396,34 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setKeyFontWeight(option: KeyFontWeightOption) {
-        context.probhatSettingsDataStore.edit { it[Keys.KEY_FONT_WEIGHT] = option.name }
+        context.probhatSettingsDataStore.edit {
+            it[Keys.KEY_FONT_WEIGHT] = option.name
+            it[Keys.BENGALI_FONT_WEIGHT] = option.name
+            it[Keys.ENGLISH_FONT_WEIGHT] = option.name
+        }
+    }
+
+    suspend fun setBengaliFontWeight(option: KeyFontWeightOption) {
+        context.probhatSettingsDataStore.edit {
+            it[Keys.BENGALI_FONT_WEIGHT] = option.name
+            it[Keys.KEY_FONT_WEIGHT] = option.name
+        }
+    }
+
+    suspend fun setEnglishFontWeight(option: KeyFontWeightOption) {
+        context.probhatSettingsDataStore.edit { it[Keys.ENGLISH_FONT_WEIGHT] = option.name }
+    }
+
+    suspend fun setShowKeyBorder(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SHOW_KEY_BORDER] = enabled }
+    }
+
+    suspend fun setShowKeyShadow(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SHOW_KEY_SHADOW] = enabled }
+    }
+
+    suspend fun setShowSecondaryLabels(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SHOW_SECONDARY_LABELS] = enabled }
     }
 
     suspend fun resetFontSettingsToDefaults() {
@@ -377,6 +433,111 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.SYMBOL_SIZE_SP)
             prefs.remove(Keys.FONT_SIZE_SP)
             prefs.remove(Keys.KEY_FONT_WEIGHT)
+            prefs.remove(Keys.BENGALI_FONT_WEIGHT)
+            prefs.remove(Keys.ENGLISH_FONT_WEIGHT)
+        }
+    }
+
+    suspend fun resetAppearanceToDefaults() {
+        context.probhatSettingsDataStore.edit { prefs ->
+            prefs.remove(Keys.THEME_MODE)
+            prefs.remove(Keys.KEYBOARD_HEIGHT_DP)
+            prefs.remove(Keys.KEY_HEIGHT_DP)
+            prefs.remove(Keys.KEY_SPACING_DP)
+            prefs.remove(Keys.KEY_PADDING_DP)
+            prefs.remove(Keys.CORNER_RADIUS_DP)
+            prefs.remove(Keys.BENGALI_FONT_SIZE_SP)
+            prefs.remove(Keys.ENGLISH_FONT_SIZE_SP)
+            prefs.remove(Keys.SYMBOL_SIZE_SP)
+            prefs.remove(Keys.FONT_SIZE_SP)
+            prefs.remove(Keys.KEY_FONT_WEIGHT)
+            prefs.remove(Keys.BENGALI_FONT_WEIGHT)
+            prefs.remove(Keys.ENGLISH_FONT_WEIGHT)
+            prefs.remove(Keys.SHOW_KEY_BORDER)
+            prefs.remove(Keys.SHOW_KEY_SHADOW)
+            prefs.remove(Keys.SHOW_SECONDARY_LABELS)
+            prefs.remove(Keys.PREVIEW_BUBBLE_ENABLED)
+            prefs.remove(Keys.PREVIEW_BUBBLE_TEXT_SIZE_SP)
+            prefs.remove(Keys.PREVIEW_BUBBLE_OFFSET_DP)
+            prefs.remove(Keys.TOOLBAR_HEIGHT_DP)
+            prefs.remove(Keys.CONTEXT_ROW_HEIGHT_DP)
+        }
+    }
+
+    // Themes & Custom Builder
+    suspend fun setActiveThemeId(themeId: String) {
+        context.probhatSettingsDataStore.edit { it[Keys.ACTIVE_THEME_ID] = themeId }
+    }
+
+    suspend fun updateBuilderTheme(transform: (CustomThemeConfig) -> CustomThemeConfig) {
+        context.probhatSettingsDataStore.edit { prefs ->
+            val current = ThemeCodec.decodeTheme(prefs[Keys.BUILDER_THEME_JSON])
+                ?: CustomThemeConfig(id = "builder_draft", name = "My Custom Theme")
+            val updated = transform(current)
+            prefs[Keys.BUILDER_THEME_JSON] = ThemeCodec.encodeTheme(updated)
+        }
+    }
+
+    suspend fun saveBuilderAsCustomTheme(name: String): CustomThemeConfig {
+        lateinit var savedTheme: CustomThemeConfig
+        context.probhatSettingsDataStore.edit { prefs ->
+            val draft = ThemeCodec.decodeTheme(prefs[Keys.BUILDER_THEME_JSON])
+                ?: CustomThemeConfig(id = "builder_draft", name = "My Custom Theme")
+            val existing = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).toMutableList()
+            val finalName = name.trim().ifEmpty { "Custom Theme ${existing.size + 1}" }
+            savedTheme = draft.copy(
+                id = "custom_${System.currentTimeMillis()}",
+                name = finalName,
+                isPreset = false
+            )
+            existing.add(0, savedTheme)
+            prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(existing)
+            prefs[Keys.ACTIVE_THEME_ID] = savedTheme.id
+        }
+        return savedTheme
+    }
+
+    suspend fun renameCustomTheme(themeId: String, newName: String) {
+        val cleaned = newName.trim()
+        if (cleaned.isEmpty()) return
+        context.probhatSettingsDataStore.edit { prefs ->
+            val updated = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).map {
+                if (it.id == themeId) it.copy(name = cleaned) else it
+            }
+            prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(updated)
+        }
+    }
+
+    suspend fun duplicateCustomTheme(themeId: String) {
+        context.probhatSettingsDataStore.edit { prefs ->
+            val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).toMutableList()
+            val target = current.firstOrNull { it.id == themeId } ?: return@edit
+            val copiedImg = ThemeImageStorage.copyImageForDuplicate(context, target.imagePath)
+            val dup = target.copy(
+                id = "custom_${System.currentTimeMillis()}",
+                name = "${target.name} Copy",
+                imagePath = copiedImg
+            )
+            current.add(0, dup)
+            prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(current)
+        }
+    }
+
+    suspend fun deleteCustomTheme(themeId: String) {
+        context.probhatSettingsDataStore.edit { prefs ->
+            val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON])
+            val target = current.firstOrNull { it.id == themeId }
+            val remaining = current.filterNot { it.id == themeId }
+            prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(remaining)
+            if (prefs[Keys.ACTIVE_THEME_ID] == themeId) {
+                prefs[Keys.ACTIVE_THEME_ID] = ThemePresetCatalog.DEFAULT_PRESET_ID
+            }
+            val builderImg = ThemeCodec.decodeTheme(prefs[Keys.BUILDER_THEME_JSON])?.imagePath
+            val refs = buildSet {
+                remaining.mapNotNullTo(this) { it.imagePath }
+                if (!builderImg.isNullOrBlank()) add(builderImg)
+            }
+            ThemeImageStorage.deleteImageIfUnreferenced(target?.imagePath, refs)
         }
     }
 
@@ -464,6 +625,10 @@ class SettingsRepository(private val context: Context) {
     }
 
     // Clipboard
+    suspend fun setClipboardEnabled(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.CLIPBOARD_ENABLED] = enabled }
+    }
+
     suspend fun setClipboardHistoryLimit(limit: Int) {
         context.probhatSettingsDataStore.edit { it[Keys.CLIPBOARD_LIMIT] = limit.coerceIn(5, 50) }
     }
@@ -479,7 +644,7 @@ class SettingsRepository(private val context: Context) {
 
     /**
      * Resets only newly added feature preferences without deleting clipboard history,
-     * recent symbols/emojis, or core keyboard preferences.
+     * recent symbols/emojis, saved custom themes, or uploaded theme images.
      */
     suspend fun resetNewFeatureSettings() {
         context.probhatSettingsDataStore.edit { prefs ->
@@ -493,6 +658,12 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.ENGLISH_FONT_SIZE_SP)
             prefs.remove(Keys.SYMBOL_SIZE_SP)
             prefs.remove(Keys.KEY_FONT_WEIGHT)
+            prefs.remove(Keys.BENGALI_FONT_WEIGHT)
+            prefs.remove(Keys.ENGLISH_FONT_WEIGHT)
+            prefs.remove(Keys.SHOW_KEY_BORDER)
+            prefs.remove(Keys.SHOW_KEY_SHADOW)
+            prefs.remove(Keys.SHOW_SECONDARY_LABELS)
+            prefs.remove(Keys.CLIPBOARD_ENABLED)
             prefs.remove(Keys.VOICE_TYPING_ENABLED)
             prefs.remove(Keys.VOICE_LANGUAGE_MODE)
             prefs.remove(Keys.BENGALI_VOICE_LOCALE)
@@ -508,18 +679,27 @@ class SettingsRepository(private val context: Context) {
     }
 
     /**
-     * Resets keyboard settings to defaults while preserving user-created recent lists.
+     * Resets keyboard settings to defaults while strictly preserving user-created
+     * recent lists, saved custom themes, and uploaded background images.
      */
     suspend fun resetToDefaults() {
         context.probhatSettingsDataStore.edit { prefs ->
             val savedRecentSymbols = prefs[Keys.RECENT_SYMBOLS_JSON]
             val savedRecentEmojis = prefs[Keys.RECENT_EMOJIS_JSON]
+            val savedCustomThemes = prefs[Keys.SAVED_CUSTOM_THEMES_JSON]
+            val savedBuilderTheme = prefs[Keys.BUILDER_THEME_JSON]
             prefs.clear()
             if (!savedRecentSymbols.isNullOrBlank()) {
                 prefs[Keys.RECENT_SYMBOLS_JSON] = savedRecentSymbols
             }
             if (!savedRecentEmojis.isNullOrBlank()) {
                 prefs[Keys.RECENT_EMOJIS_JSON] = savedRecentEmojis
+            }
+            if (!savedCustomThemes.isNullOrBlank()) {
+                prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = savedCustomThemes
+            }
+            if (!savedBuilderTheme.isNullOrBlank()) {
+                prefs[Keys.BUILDER_THEME_JSON] = savedBuilderTheme
             }
         }
     }

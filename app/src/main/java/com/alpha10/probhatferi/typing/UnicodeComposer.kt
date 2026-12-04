@@ -61,9 +61,23 @@ object UnicodeComposer {
 
         val before = beforeText.toString()
         val lastChar = before.last().toString()
+        val independentVowel = KAR_TO_VOWEL[newInput]
+
+        // 0. Restores a reordered pre-kar (ি, ে, ৈ) after link key (্) when composing an
+        //    independent vowel (e.g. ক + ি + ্ + ো -> "ক্ি" + "ো" -> "কিও").
+        if (before.length >= 2 && independentVowel != null) {
+            val idxLast = before.length - 1
+            val preKar = before[idxLast].toString()
+            val prevHasanta = before[idxLast - 1].toString() == HASANTA
+            if (preKar in PRE_KARS && prevHasanta) {
+                return ComposeResult(
+                    deleteBefore = 2,
+                    commitText = preKar + independentVowel
+                )
+            }
+        }
 
         // 1. Link key (্) + kar -> independent vowel (আ..ঔ)
-        val independentVowel = KAR_TO_VOWEL[newInput]
         if (lastChar == HASANTA && independentVowel != null) {
             return ComposeResult(
                 deleteBefore = 1,

@@ -76,6 +76,7 @@ const PROJECT_FILES = [
   'app/src/main/res/xml/method.xml',
   'app/src/main/java/com/alpha10/probhatferi/data/KeyModel.kt',
   'app/src/main/java/com/alpha10/probhatferi/data/KeyboardSettings.kt',
+  'app/src/main/java/com/alpha10/probhatferi/data/ThemeModels.kt',
   'app/src/main/java/com/alpha10/probhatferi/settings/SettingsRepository.kt',
   'app/src/main/java/com/alpha10/probhatferi/clipboard/ClipboardRepository.kt',
   'app/src/main/java/com/alpha10/probhatferi/layout/ProbhatBanglaLayout.kt',
@@ -86,9 +87,19 @@ const PROJECT_FILES = [
   'app/src/main/java/com/alpha10/probhatferi/typing/WordSuggestionEngine.kt',
   'app/src/main/java/com/alpha10/probhatferi/typing/InputConnectionHelper.kt',
   'app/src/main/java/com/alpha10/probhatferi/keyboard/FontManager.kt',
+  'app/src/main/java/com/alpha10/probhatferi/keyboard/VoiceWaveformView.kt',
   'app/src/main/java/com/alpha10/probhatferi/keyboard/ProbhatKeyboardView.kt',
   'app/src/main/java/com/alpha10/probhatferi/ime/ProbhatFeriImeService.kt',
+  'app/src/main/java/com/alpha10/probhatferi/ui/KeyboardPreviewHelper.kt',
+  'app/src/main/java/com/alpha10/probhatferi/ui/LearningCenterDialog.kt',
+  'app/src/main/java/com/alpha10/probhatferi/ui/ThemeDialogs.kt',
   'app/src/main/java/com/alpha10/probhatferi/ui/MainActivity.kt',
+  'app/src/main/res/layout/activity_main.xml',
+  'app/src/main/res/layout/page_home.xml',
+  'app/src/main/res/layout/page_typing.xml',
+  'app/src/main/res/layout/page_appearance.xml',
+  'app/src/main/res/layout/page_themes.xml',
+  'app/src/main/res/layout/page_more.xml',
   'app/src/test/java/com/alpha10/probhatferi/SymbolLayoutTest.kt',
   'app/src/test/java/com/alpha10/probhatferi/ProbhatBanglaLayoutTest.kt',
 ];
@@ -149,31 +160,31 @@ export default function App() {
             <div className="bg-[#2a2d31] border border-[#3d4147] rounded-xl p-5 space-y-3">
               <div className="flex items-center gap-2 text-[#22c3e6] font-medium">
                 <Smartphone className="w-4 h-4" />
-                <span>3-Section Fixed-Height Android IME</span>
+                <span>5-Page Settings &amp; Android IME</span>
               </div>
               <ul className="text-sm text-[#cfd4da] space-y-2">
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Context Row:</strong> Compact 3-word suggestions in Normal mode; replaced by 8 scrollable Symbol Category tabs in Symbol mode.
+                    <strong>5-Tab Navigation:</strong> Home (Live Status, Preview &amp; Learning Center), Typing (Gestures, Voice &amp; Language), Appearance (Dimensions, Typography &amp; Key Style), Themes (Preset Library &amp; Custom Builder), and More (Symbols, Clipboard &amp; Resets).
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Main Toolbar (6 options):</strong> Settings, Theme Toggle, Emoji, Continuous Voice Mic, Clipboard, and Reset-to-Keyboard on the far right.
+                    <strong>Main Toolbar &amp; Voice Waveform:</strong> Settings, Theme Toggle, Emoji, Live RMS Waveform Voice Mic, Clipboard, and Reset-to-Keyboard with mutually-exclusive highlight and auto-stop on tool switch.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Typography &amp; Adaptive Icon:</strong> Per-script font routing (Inter, Noto Sans Bengali, Noto Sans Symbols 2) + distinct Number/Bottom key colors, key preview bubble, volume cursor navigation, and English selection case cycling.
+                    <strong>Custom Theme Studio &amp; Typography:</strong> Per-script font routing &amp; weights, gallery image background with blur/brightness/overlay/transparency, and full color customization.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
                   <span>
-                    <strong>Smart Punctuation &amp; Symbol Default:</strong> Punctuation attaches directly after the last word (ignoring trailing spaces), ?১২৩ always opens General symbols, and ্ + kar composes all 10 Bengali vowels.
+                    <strong>Bengali Composition &amp; Smart Punctuation:</strong> Pre-kar + hasanta + kar (e.g. ক+ি+্+ো → কিও), clean secondary-key long-press popup, and trailing-space-aware punctuation.
                   </span>
                 </li>
               </ul>

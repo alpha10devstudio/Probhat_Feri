@@ -1,7 +1,10 @@
 package com.alpha10.probhatferi.keyboard
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioManager
 import android.os.Handler
@@ -25,6 +28,7 @@ import android.widget.TextView
 import com.alpha10.probhatferi.R
 import com.alpha10.probhatferi.data.BracketPairMode
 import com.alpha10.probhatferi.data.ClipboardEntry
+import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.DisplayPanelMode
 import com.alpha10.probhatferi.data.EditingAction
 import com.alpha10.probhatferi.data.ExtraSymbolItem
@@ -34,10 +38,13 @@ import com.alpha10.probhatferi.data.KeyboardThemeMode
 import com.alpha10.probhatferi.data.LongPressOption
 import com.alpha10.probhatferi.data.ShiftState
 import com.alpha10.probhatferi.data.SymbolCategory
+import com.alpha10.probhatferi.data.ThemeImageStorage
+import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.layout.EmojiCatalog
 import com.alpha10.probhatferi.layout.EnglishLayout
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.layout.SymbolLayout
+import java.util.concurrent.Executors
 import kotlin.math.abs
 
 /**
@@ -81,10 +88,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val specialBg: Int,
         val enterBg: Int,
         val panelBg: Int,
+        val borderColor: Int,
         val text: Int,
         val muted: Int,
         val accent: Int,
-        val activeBlue: Int
+        val activeBlue: Int,
+        val isDark: Boolean,
+        val customTheme: CustomThemeConfig? = null
     )
 
     private var listener: Listener? = null
@@ -101,8 +111,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var clipboardEntries: List<ClipboardEntry> = emptyList()
     private var isVoiceListening: Boolean = false
     private var voiceStatusMessage: String? = null
+    private var voiceWaveformView: VoiceWaveformView? = null
 
     private val handler = Handler(Looper.getMainLooper())
+    private val imageExecutor = Executors.newSingleThreadExecutor()
+    private var cachedBgKey: String? = null
+    private var cachedBgBitmap: Bitmap? = null
+
     private val fontManager = FontManager(context)
     private var activePopup: PopupWindow? = null
 
@@ -111,6 +126,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var previewBgDrawable: GradientDrawable? = null
     private var previewBgColorCached: Int = 0
     private var previewStrokeColorCached: Int = 0
+    private var previewStrokeWidthCached: Int = 0
     private var previewShownAtMs: Long = 0L
     private val dismissPreviewRunnable = Runnable { dismissPreviewBubble() }
 
@@ -229,9 +245,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     fun setVoiceState(listening: Boolean, statusMessage: String? = null) {
         isVoiceListening = listening
         voiceStatusMessage = statusMessage
+        voiceWaveformView?.setListening(listening)
         val colors = resolveColors()
         renderContextRow(colors)
         renderToolbar(colors)
+    }
+
+    fun updateVoiceRms(rmsdB: Float) {
+        if (isVoiceListening) {
+            voiceWaveformView?.updateRmsDb(rmsdB)
+        }
+    }
+
+    private fun cancelVoiceIfActive() {
+        if (isVoiceListening || !voiceStatusMessage.isNullOrEmpty()) {
+            voiceStatusMessage = null
+            isVoiceListening = false
+            voiceWaveformView?.setListening(false)
+            listener?.onCancelVoiceTyping()
+        }
     }
 
     fun setCapsLockActive(active: Boolean) {
@@ -258,6 +290,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     private fun isDarkThemeActive(): Boolean {
+        val custom = ThemePresetCatalog.resolveActiveTheme(settings.activeThemeId, settings.savedCustomThemes)
+        if (custom != null) return custom.isDarkTone()
         return when (settings.themeMode) {
             KeyboardThemeMode.DARK -> true
             KeyboardThemeMode.LIGHT -> false
@@ -265,19 +299,65 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private fun parseHex(hex: String, fallback: Int): Int {
+        return runCatching { Color.parseColor(hex) }.getOrDefault(fallback)
+    }
+
+    private fun withAlphaPercent(color: Int, percent: Int): Int {
+        val clamped = percent.coerceIn(15, 100)
+        if (clamped >= 100) return color
+        val alpha = ((clamped / 100f) * 255).toInt().coerceIn(25, 255)
+        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
+    }
+
     private fun resolveColors(): ThemeColors {
+        val custom = ThemePresetCatalog.resolveActiveTheme(settings.activeThemeId, settings.savedCustomThemes)
+        if (custom != null) {
+            val kbBg = parseHex(custom.kbBgHex, Color.parseColor("#1E293B"))
+            val hasImg = !custom.imagePath.isNullOrBlank()
+            val alphaPct = if (hasImg) custom.kbTransparency else 100
+            val rawKey = parseHex(custom.keyBgHex, Color.parseColor("#334155"))
+            val rawSpecial = parseHex(custom.specialKeyHex, Color.parseColor("#253247"))
+            val keyBg = withAlphaPercent(rawKey, alphaPct)
+            val specialBg = withAlphaPercent(rawSpecial, alphaPct)
+            val numberKeyBg = withAlphaPercent(blendColor(rawKey, rawSpecial, 0.45f), alphaPct)
+            val borderColor = parseHex(custom.borderHex, Color.parseColor("#475569"))
+            val enterBg = parseHex(custom.enterBgHex, Color.parseColor("#1A73E8"))
+            val text = parseHex(custom.keyTextHex, Color.WHITE)
+            val muted = parseHex(custom.mutedHex, Color.parseColor("#94A3B8"))
+            val accent = parseHex(custom.accentHex, Color.parseColor("#38BDF8"))
+            val panelBg = withAlphaPercent(blendColor(kbBg, rawSpecial, 0.35f), if (hasImg) 92 else 100)
+            return ThemeColors(
+                kbBg = kbBg,
+                keyBg = keyBg,
+                numberKeyBg = numberKeyBg,
+                specialBg = specialBg,
+                enterBg = enterBg,
+                panelBg = panelBg,
+                borderColor = borderColor,
+                text = text,
+                muted = muted,
+                accent = accent,
+                activeBlue = Color.parseColor("#1A73E8"),
+                isDark = custom.isDarkTone(),
+                customTheme = custom
+            )
+        }
+
         return if (isDarkThemeActive()) {
             ThemeColors(
                 kbBg = Color.parseColor("#1E2125"),
                 keyBg = Color.parseColor("#3E434B"),
                 numberKeyBg = Color.parseColor("#2E343E"),
                 specialBg = Color.parseColor("#262B33"),
-                enterBg = Color.parseColor("#2F7BF5"),
+                enterBg = Color.parseColor("#1A73E8"),
                 panelBg = Color.parseColor("#181A1E"),
+                borderColor = Color.parseColor("#545B66"),
                 text = Color.parseColor("#FFFFFF"),
                 muted = Color.parseColor("#9AA3AD"),
                 accent = Color.parseColor("#22C3E6"),
-                activeBlue = Color.parseColor("#2F7BF5")
+                activeBlue = Color.parseColor("#1A73E8"),
+                isDark = true
             )
         } else {
             ThemeColors(
@@ -285,13 +365,58 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 keyBg = Color.parseColor("#FFFFFF"),
                 numberKeyBg = Color.parseColor("#E5EBF3"),
                 specialBg = Color.parseColor("#B6C0CD"),
-                enterBg = Color.parseColor("#2F7BF5"),
+                enterBg = Color.parseColor("#1A73E8"),
                 panelBg = Color.parseColor("#E3E7EE"),
+                borderColor = Color.parseColor("#CBD5E1"),
                 text = Color.parseColor("#111316"),
                 muted = Color.parseColor("#56606B"),
                 accent = Color.parseColor("#0A8AA8"),
-                activeBlue = Color.parseColor("#2F7BF5")
+                activeBlue = Color.parseColor("#1A73E8"),
+                isDark = false
             )
+        }
+    }
+
+    private fun blendColor(c1: Int, c2: Int, ratio: Float): Int {
+        val inv = 1f - ratio
+        val r = (Color.red(c1) * inv + Color.red(c2) * ratio).toInt()
+        val g = (Color.green(c1) * inv + Color.green(c2) * ratio).toInt()
+        val b = (Color.blue(c1) * inv + Color.blue(c2) * ratio).toInt()
+        return Color.rgb(r, g, b)
+    }
+
+    private fun applyKeyboardBackground(colors: ThemeColors) {
+        val custom = colors.customTheme
+        val imgPath = custom?.imagePath
+        if (custom == null || imgPath.isNullOrBlank()) {
+            cachedBgKey = null
+            background = ColorDrawable(colors.kbBg)
+            return
+        }
+        val key = "$imgPath|${custom.imageBrightness}|${custom.bgBlur}|${custom.bgOverlay}"
+        if (cachedBgKey == key && cachedBgBitmap != null) {
+            background = BitmapDrawable(resources, cachedBgBitmap)
+            return
+        }
+        background = ColorDrawable(colors.kbBg)
+        imageExecutor.execute {
+            val rendered = ThemeImageStorage.renderStyledBitmap(
+                imagePath = imgPath,
+                brightnessPercent = custom.imageBrightness,
+                blurPercent = custom.bgBlur,
+                overlayPercent = custom.bgOverlay
+            )
+            handler.post {
+                val activeCustom = ThemePresetCatalog.resolveActiveTheme(settings.activeThemeId, settings.savedCustomThemes)
+                val activeKey = activeCustom?.let { "${it.imagePath}|${it.imageBrightness}|${it.bgBlur}|${it.bgOverlay}" }
+                if (activeKey == key && rendered != null) {
+                    cachedBgKey = key
+                    cachedBgBitmap = rendered
+                    background = BitmapDrawable(resources, rendered)
+                } else {
+                    rendered?.recycle()
+                }
+            }
         }
     }
 
@@ -305,7 +430,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private fun render() {
         dismissPopups()
         val colors = resolveColors()
-        setBackgroundColor(colors.kbBg)
+        applyKeyboardBackground(colors)
 
         contextRowContainer.layoutParams = LayoutParams(
             LayoutParams.MATCH_PARENT,
@@ -344,6 +469,23 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     private fun renderVoiceStatusInContextRow(colors: ThemeColors) {
+        if (isVoiceListening) {
+            val wave = VoiceWaveformView(context).apply {
+                setBarColor(colors.accent)
+                setListening(true)
+            }
+            voiceWaveformView = wave
+            contextRowContainer.addView(
+                wave,
+                LayoutParams(dp(44), LayoutParams.MATCH_PARENT).apply {
+                    marginEnd = dp(6)
+                }
+            )
+        } else {
+            voiceWaveformView?.setListening(false)
+            voiceWaveformView = null
+        }
+
         val msgView = TextView(context).apply {
             text = voiceStatusMessage ?: context.getString(
                 R.string.msg_mic_listening,
@@ -354,7 +496,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             typeface = fontManager.resolveTypeface(
                 text.toString(),
                 KeyFontRole.BENGALI,
-                settings.keyFontWeight.weight
+                weightForRole(KeyFontRole.BENGALI)
             )
             ellipsize = TextUtils.TruncateAt.END
             maxLines = 1
@@ -371,6 +513,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             background = roundedDrawable(colors.specialBg, 6)
             setOnClickListener {
                 voiceStatusMessage = null
+                isVoiceListening = false
+                voiceWaveformView?.setListening(false)
                 listener?.onCancelVoiceTyping()
             }
         }
@@ -445,6 +589,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             contentDescription = context.getString(R.string.toolbar_edit)
             setOnClickListener {
                 performKeyFeedback(this)
+                cancelVoiceIfActive()
                 displayMode = if (displayMode == DisplayPanelMode.EDITING) {
                     DisplayPanelMode.NORMAL
                 } else {
@@ -515,7 +660,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         contextRowContainer.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    // ========== SECTION 2: MAIN TOOLBAR (SETTINGS, THEME, EMOJI, MIC, CLIPBOARD, RESET-TO-KEYBOARD) ==========
+    // ========== SECTION 2: MAIN TOOLBAR (SETTINGS, THEME, EMOJI, MIC, CLIPBOARD, KEYBOARD) ==========
+
+    private enum class ToolbarHighlight {
+        NONE,
+        KEYBOARD,
+        EMOJI,
+        MIC,
+        CLIPBOARD
+    }
+
+    private fun resolveToolbarHighlight(): ToolbarHighlight {
+        return when {
+            isVoiceListening -> ToolbarHighlight.MIC
+            displayMode == DisplayPanelMode.EMOJI -> ToolbarHighlight.EMOJI
+            displayMode == DisplayPanelMode.CLIPBOARD -> ToolbarHighlight.CLIPBOARD
+            displayMode == DisplayPanelMode.NORMAL -> ToolbarHighlight.KEYBOARD
+            else -> ToolbarHighlight.NONE
+        }
+    }
 
     private fun renderToolbar(colors: ThemeColors) {
         toolbarContainer.removeAllViews()
@@ -523,13 +686,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
         val darkActive = isDarkThemeActive()
         val themeIcon = if (darkActive) R.drawable.ic_sun else R.drawable.ic_moon
-        val inAlternatePanel = displayMode != DisplayPanelMode.NORMAL
+        val activeHighlight = resolveToolbarHighlight()
 
         val actions: List<Triple<Int, String, Pair<Boolean, () -> Unit>>> = listOf(
             Triple(
                 R.drawable.ic_settings,
                 context.getString(R.string.toolbar_settings),
-                false to { listener?.onOpenSettings() }
+                false to {
+                    cancelVoiceIfActive()
+                    listener?.onOpenSettings()
+                }
             ),
             Triple(
                 themeIcon,
@@ -542,7 +708,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             Triple(
                 R.drawable.ic_emoji,
                 context.getString(R.string.toolbar_emoji),
-                (displayMode == DisplayPanelMode.EMOJI) to {
+                (activeHighlight == ToolbarHighlight.EMOJI) to {
+                    cancelVoiceIfActive()
                     displayMode = if (displayMode == DisplayPanelMode.EMOJI) {
                         DisplayPanelMode.NORMAL
                     } else {
@@ -555,12 +722,20 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             Triple(
                 R.drawable.ic_mic,
                 context.getString(R.string.toolbar_mic),
-                isVoiceListening to { listener?.onToggleVoiceTyping() }
+                (activeHighlight == ToolbarHighlight.MIC) to {
+                    if (!isVoiceListening && displayMode != DisplayPanelMode.NORMAL) {
+                        displayMode = DisplayPanelMode.NORMAL
+                        activeSymbolCategory = SymbolCategory.GENERAL
+                        render()
+                    }
+                    listener?.onToggleVoiceTyping()
+                }
             ),
             Triple(
                 R.drawable.ic_clipboard,
                 context.getString(R.string.toolbar_clipboard),
-                (displayMode == DisplayPanelMode.CLIPBOARD) to {
+                (activeHighlight == ToolbarHighlight.CLIPBOARD) to {
+                    cancelVoiceIfActive()
                     displayMode = if (displayMode == DisplayPanelMode.CLIPBOARD) {
                         DisplayPanelMode.NORMAL
                     } else {
@@ -570,29 +745,40 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     render()
                 }
             ),
-            // Far-right Reset-to-Keyboard icon: returns from any panel/sub-panel to Main Keyboard
+            // Far-right Keyboard tab: returns from any panel/sub-panel to Main Keyboard and highlights only in NORMAL
             Triple(
                 R.drawable.ic_keyboard_return,
                 context.getString(R.string.toolbar_reset_keyboard),
-                inAlternatePanel to {
+                (activeHighlight == ToolbarHighlight.KEYBOARD) to {
+                    cancelVoiceIfActive()
                     if (displayMode != DisplayPanelMode.NORMAL || shiftState != ShiftState.OFF) {
                         displayMode = DisplayPanelMode.NORMAL
                         activeSymbolCategory = SymbolCategory.GENERAL
                         shiftState = ShiftState.OFF
                         dismissPopups()
                         render()
+                    } else {
+                        renderToolbar(resolveColors())
                     }
                 }
             )
         )
 
-        actions.forEach { (iconRes, desc, stateAndAction) ->
+        actions.forEachIndexed { idx, (iconRes, desc, stateAndAction) ->
             val (active, onClick) = stateAndAction
+            val isMicActive = idx == 3 && active
+            val pillBg = when {
+                isMicActive -> Color.parseColor("#DC2626")
+                active -> colors.keyBg
+                else -> Color.TRANSPARENT
+            }
+            val iconTint = when {
+                isMicActive -> Color.WHITE
+                active -> colors.activeBlue
+                else -> colors.accent
+            }
             val btn = FrameLayout(context).apply {
-                background = roundedDrawable(
-                    if (active) colors.keyBg else Color.TRANSPARENT,
-                    8
-                )
+                background = roundedDrawable(pillBg, 8)
                 contentDescription = desc
                 setOnClickListener {
                     performKeyFeedback(this)
@@ -601,7 +787,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             }
             val iv = ImageView(context).apply {
                 setImageResource(iconRes)
-                setColorFilter(if (active) colors.activeBlue else colors.accent)
+                setColorFilter(iconTint)
             }
             btn.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
             toolbarContainer.addView(btn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
@@ -999,6 +1185,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val list = LinearLayout(context).apply { orientation = VERTICAL }
 
         when {
+            !settings.clipboardEnabled -> {
+                list.addView(buildEmptyMessage(context.getString(R.string.clipboard_disabled_msg), colors))
+            }
             isSensitiveField -> {
                 list.addView(buildEmptyMessage(context.getString(R.string.clipboard_sensitive_hidden), colors))
             }
@@ -1159,6 +1348,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 textSizeOverrideSp = 14f,
                 enablePreviewBubble = false,
                 onTap = {
+                    cancelVoiceIfActive()
                     displayMode = DisplayPanelMode.NORMAL
                     render()
                 }
@@ -1235,6 +1425,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 textSizeOverrideSp = 14f,
                 enablePreviewBubble = false,
                 onTap = {
+                    cancelVoiceIfActive()
                     displayMode = DisplayPanelMode.NORMAL
                     render()
                 }
@@ -1348,6 +1539,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 textSizeOverrideSp = 14f,
                 enablePreviewBubble = false,
                 onTap = {
+                    cancelVoiceIfActive()
                     if (inSymbolMode) {
                         displayMode = DisplayPanelMode.NORMAL
                     } else {
@@ -1458,6 +1650,24 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private fun weightForRole(role: KeyFontRole): Int {
+        return when (role) {
+            KeyFontRole.BENGALI -> settings.bengaliFontWeight.weight
+            KeyFontRole.ENGLISH -> settings.englishFontWeight.weight
+            else -> settings.keyFontWeight.weight
+        }
+    }
+
+    private fun keyDrawable(color: Int, colors: ThemeColors): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(settings.cornerRadiusDp).toFloat()
+            if (settings.showKeyBorder) {
+                setStroke(dp(1), colors.borderColor)
+            }
+        }
+    }
+
     private fun buildTextKey(
         label: String,
         hint: String?,
@@ -1476,7 +1686,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val padPx = dp(settings.keyPaddingDp)
         val container = FrameLayout(context).apply {
             setPadding(padPx, padPx, padPx, padPx)
-            background = roundedDrawable(baseColor, settings.cornerRadiusDp)
+            background = keyDrawable(baseColor, colors)
+            elevation = if (settings.showKeyShadow) dp(2).toFloat() else 0f
         }
 
         val defaultSp = when (fontRole) {
@@ -1488,7 +1699,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val mainText = TextView(context).apply {
             text = label
             setTextColor(colors.text)
-            typeface = fontManager.resolveTypeface(label, fontRole, settings.keyFontWeight.weight)
+            typeface = fontManager.resolveTypeface(label, fontRole, weightForRole(fontRole))
             setTextSize(
                 TypedValue.COMPLEX_UNIT_SP,
                 textSizeOverrideSp ?: if (isSpecial) defaultSp.coerceAtMost(17f) else defaultSp
@@ -1501,12 +1712,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)
         )
 
-        if (!hint.isNullOrEmpty()) {
+        if (!hint.isNullOrEmpty() && settings.showSecondaryLabels) {
             val hintRole = if (hint.any { it in '\u0980'..'\u09FF' }) KeyFontRole.BENGALI else symbolFontRole(hint)
             val hintView = TextView(context).apply {
                 text = hint
                 setTextColor(colors.muted)
-                typeface = fontManager.resolveTypeface(hint, hintRole, 400)
+                typeface = fontManager.resolveTypeface(hint, hintRole, weightForRole(hintRole))
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f)
                 includeFontPadding = hintRole == KeyFontRole.BENGALI
             }
@@ -1570,7 +1781,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         onTap: () -> Unit
     ): View {
         val container = FrameLayout(context).apply {
-            background = roundedDrawable(bgColor, settings.cornerRadiusDp)
+            background = keyDrawable(bgColor, colors)
+            elevation = if (settings.showKeyShadow) dp(2).toFloat() else 0f
             this.contentDescription = contentDescription
         }
         val icon = ImageView(context).apply {
@@ -1606,15 +1818,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         onTap: () -> Unit,
         onHorizontalSwipe: () -> Unit
     ): View {
-        val normalBg = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
+        val normalBg = keyDrawable(colors.keyBg, colors)
         val pressedBg = roundedDrawable(colors.activeBlue, settings.cornerRadiusDp)
         val container = FrameLayout(context).apply {
             background = normalBg
+            elevation = if (settings.showKeyShadow) dp(2).toFloat() else 0f
         }
         val tv = TextView(context).apply {
             text = label
             setTextColor(colors.muted)
-            typeface = fontManager.resolveTypeface(label, KeyFontRole.ENGLISH, settings.keyFontWeight.weight)
+            typeface = fontManager.resolveTypeface(label, KeyFontRole.ENGLISH, weightForRole(KeyFontRole.ENGLISH))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             gravity = Gravity.CENTER
             maxLines = 1
@@ -1679,7 +1892,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         onLongPressAction: (() -> Unit)? = null,
         onTap: () -> Unit
     ) {
-        val normalDrawable = roundedDrawable(normalBg, settings.cornerRadiusDp)
+        val normalDrawable = keyDrawable(normalBg, colors)
         val pressedDrawable = roundedDrawable(pressedBg, settings.cornerRadiusDp)
         view.background = normalDrawable
 
@@ -1697,16 +1910,42 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val longPressRunnable = Runnable {
             if (pointerCancelled) return@Runnable
             longPressFired = true
-            dismissPreviewBubble()
             performKeyFeedback(view)
             when {
-                onLongPressAction != null -> onLongPressAction()
-                hasComboPopup -> showDeveloperComboPopup(view, comboPopupOptions, colors)
+                onLongPressAction != null -> {
+                    dismissPreviewBubble()
+                    onLongPressAction()
+                }
+                hasComboPopup -> {
+                    dismissPreviewBubble()
+                    showDeveloperComboPopup(view, comboPopupOptions, colors)
+                }
                 hasDirectShift && directShiftChar != null -> {
+                    // BUG 01 Fix: resolve secondary character once, display it in Preview Bubble, and commit cleanly without primary fallback
+                    val secondaryDisplay = if (previewRole == KeyFontRole.BENGALI) {
+                        ProbhatBanglaLayout.displayLabel(directShiftChar)
+                    } else {
+                        directShiftChar
+                    }
+                    val secondaryRole = if (directShiftChar.any { it in '\u0980'..'\u09FF' }) {
+                        KeyFontRole.BENGALI
+                    } else {
+                        symbolFontRole(directShiftChar)
+                    }
+                    if (settings.previewBubbleEnabled) {
+                        showPreviewBubble(
+                            anchor = view,
+                            label = secondaryDisplay,
+                            role = secondaryRole,
+                            colors = colors,
+                            isSecondaryHighlight = true
+                        )
+                    }
                     if (displayMode == DisplayPanelMode.SYMBOL) {
                         listener?.onCommitSymbol(directShiftChar)
                     } else {
                         listener?.onCommitText(directShiftChar)
+                        afterCharacterTap()
                     }
                 }
             }
@@ -1740,7 +1979,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     performKeyFeedback(v, soundType)
 
                     if (settings.previewBubbleEnabled && !previewLabel.isNullOrEmpty()) {
-                        showPreviewBubble(v, previewLabel, previewRole, colors)
+                        showPreviewBubble(
+                            anchor = v,
+                            label = previewLabel,
+                            role = previewRole,
+                            colors = colors,
+                            isSecondaryHighlight = false
+                        )
                     }
 
                     if (repeatOnHold) {
@@ -1795,7 +2040,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         anchor: View,
         label: String,
         role: KeyFontRole,
-        colors: ThemeColors
+        colors: ThemeColors,
+        isSecondaryHighlight: Boolean = false
     ) {
         if (anchor.windowToken == null) return
         handler.removeCallbacks(dismissPreviewRunnable)
@@ -1806,20 +2052,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }.also { previewTextView = it }
 
         tv.text = label
-        tv.setTextColor(colors.text)
+        tv.setTextColor(if (isSecondaryHighlight) Color.WHITE else colors.text)
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.previewBubbleTextSizeSp.toFloat())
-        tv.typeface = fontManager.resolveTypeface(label, role, settings.keyFontWeight.weight)
+        tv.typeface = fontManager.resolveTypeface(label, role, weightForRole(role))
         tv.setPadding(dp(12), dp(6), dp(12), dp(6))
+        val targetBg = if (isSecondaryHighlight) colors.activeBlue else colors.specialBg
+        val targetStroke = if (isSecondaryHighlight) colors.activeBlue else colors.accent
+        val strokeWidth = if (isSecondaryHighlight) dp(2) else dp(1)
         if (previewBgDrawable == null ||
-            previewBgColorCached != colors.specialBg ||
-            previewStrokeColorCached != colors.accent
+            previewBgColorCached != targetBg ||
+            previewStrokeColorCached != targetStroke ||
+            previewStrokeWidthCached != strokeWidth
         ) {
-            previewBgColorCached = colors.specialBg
-            previewStrokeColorCached = colors.accent
+            previewBgColorCached = targetBg
+            previewStrokeColorCached = targetStroke
+            previewStrokeWidthCached = strokeWidth
             previewBgDrawable = GradientDrawable().apply {
-                setColor(colors.specialBg)
+                setColor(targetBg)
                 cornerRadius = dp(12).toFloat()
-                setStroke(dp(1), colors.accent)
+                setStroke(strokeWidth, targetStroke)
             }
         }
         tv.background = previewBgDrawable

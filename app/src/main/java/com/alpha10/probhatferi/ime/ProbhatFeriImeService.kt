@@ -25,6 +25,7 @@ import com.alpha10.probhatferi.data.ExtraSymbolItem
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
+import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.KeyboardRootBinding
 import com.alpha10.probhatferi.keyboard.ProbhatKeyboardView
@@ -294,6 +295,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onThemeToggleRequested(newMode: KeyboardThemeMode) {
         serviceScope.launch {
+            settingsRepository.setActiveThemeId(ThemePresetCatalog.DEFAULT_PRESET_ID)
             settingsRepository.setThemeMode(newMode)
         }
     }
@@ -394,7 +396,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     private fun captureClipboardChange() {
-        if (editorProfile.isPassword) return
+        if (!currentSettings.clipboardEnabled || editorProfile.isPassword) return
         val clipText = runCatching {
             clipboardManager?.primaryClip
                 ?.takeIf { it.itemCount > 0 }
@@ -504,7 +506,11 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             }
 
             override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) {}
+            override fun onRmsChanged(rmsdB: Float) {
+                if (isVoiceSessionActive) {
+                    binding?.probhatKeyboardView?.updateVoiceRms(rmsdB)
+                }
+            }
             override fun onBufferReceived(buffer: ByteArray?) {}
 
             override fun onEndOfSpeech() {

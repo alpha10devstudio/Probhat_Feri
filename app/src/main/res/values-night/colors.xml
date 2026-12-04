@@ -1,11 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="app_bg">#1C1E21</color>
-    <color name="app_surface">#2A2D31</color>
-    <color name="app_text_primary">#FFFFFF</color>
-    <color name="app_text_secondary">#9AA3AD</color>
-    <color name="accent_cyan">#22C3E6</color>
-    <color name="accent_blue">#2F7BF5</color>
-    <color name="status_ok">#4ADE80</color>
-    <color name="status_warn">#FBBF24</color>
+    <color name="app_bg">#F4F7FB</color>
+    <color name="app_surface">#FFFFFF</color>
+    <color name="app_card_stroke">#E3E9F2</color>
+    <color name="app_text_primary">#0F172A</color>
+    <color name="app_text_secondary">#64748B</color>
+    <color name="accent_cyan">#0A8AA8</color>
+    <color name="accent_blue">#1A73E8</color>
+    <color name="accent_blue_soft">#EAF2FE</color>
+    <color name="card_learning_bg">#EFF6FF</color>
+    <color name="card_learning_stroke">#BFDBFE</color>
+    <color name="card_danger_bg">#FEF2F2</color>
+    <color name="card_danger_stroke">#FECACA</color>
+    <color name="danger_text">#B91C1C</color>
+    <color name="pill_green_bg">#DCFCE7</color>
+    <color name="pill_neutral_bg">#F1F5F9</color>
+    <color name="pill_neutral_text">#475569</color>
+    <color name="pill_amber_bg">#FEF3C7</color>
+    <color name="status_ok">#15803D</color>
+    <color name="status_warn">#B45309</color>
+    <color name="bottom_nav_border">#E2E8F0</color>
+    <color name="preview_frame_bg">#0F172A</color>
 </resources>
