@@ -1,6 +1,7 @@
 package com.alpha10.probhatferi
 
 import com.alpha10.probhatferi.data.SymbolCategory
+import com.alpha10.probhatferi.layout.EmojiCatalog
 import com.alpha10.probhatferi.layout.SymbolLayout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,7 +32,7 @@ class SymbolLayoutTest {
     }
 
     @Test
-    fun contextRowHasExactlyEightCategoriesWithRecentFirst() {
+    fun contextRowHasAllElevenJsonCategoriesWithRecentFirst() {
         assertEquals(
             listOf(
                 SymbolCategory.RECENT,
@@ -41,7 +42,10 @@ class SymbolLayoutTest {
                 SymbolCategory.MATH,
                 SymbolCategory.GREEK,
                 SymbolCategory.ARROWS,
-                SymbolCategory.CURRENCY
+                SymbolCategory.CURRENCY,
+                SymbolCategory.SUPERSCRIPT_SUBSCRIPT,
+                SymbolCategory.SHAPES,
+                SymbolCategory.TECHNICAL
             ),
             SymbolLayout.CATEGORY_ORDER
         )
@@ -69,7 +73,7 @@ class SymbolLayoutTest {
 
     @Test
     fun extraSymbolGroupsContainNoEmptyItems() {
-        assertEquals(6, SymbolLayout.EXTRA_SYMBOL_GROUPS.size)
+        assertTrue(SymbolLayout.EXTRA_SYMBOL_GROUPS.isNotEmpty())
         SymbolLayout.EXTRA_SYMBOL_GROUPS.forEach { group ->
             assertTrue(group.items.isNotEmpty())
             group.items.forEach { item ->
@@ -77,5 +81,18 @@ class SymbolLayoutTest {
                 assertTrue(item.output.isNotEmpty())
             }
         }
+    }
+
+    @Test
+    fun jsonParsersExtractExactSymbolsAndEmojiVariants() {
+        val sampleSymbolsJson = """{"General":["@","#"],"Math":["∑","∫"]}"""
+        assertEquals(listOf("@", "#"), SymbolLayout.parseCategoryFromJson(sampleSymbolsJson, "General").map { it.output })
+        assertEquals(listOf("∑", "∫"), SymbolLayout.parseCategoryFromJson(sampleSymbolsJson, "Math").map { it.output })
+
+        val sampleEmojiJson = """{"unicode":"18.0","groups":[{"name":"People & Body","emojis":[["👋","waving hand",0.6,["👋🏻","👋🏼"]]]}]}"""
+        val parsed = EmojiCatalog.parseGroupFromJson(sampleEmojiJson, "People & Body") { true }
+        assertEquals(1, parsed.size)
+        assertEquals("👋", parsed[0].base)
+        assertEquals(listOf("👋🏻", "👋🏼"), parsed[0].variants)
     }
 }

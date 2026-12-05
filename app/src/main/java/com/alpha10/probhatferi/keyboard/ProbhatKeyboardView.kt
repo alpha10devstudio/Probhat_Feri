@@ -3,28 +3,35 @@ package com.alpha10.probhatferi.keyboard
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.LayerDrawable
+import android.graphics.drawable.StateListDrawable
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.text.TextUtils
 import android.util.AttributeSet
+import android.util.StateSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.GridLayout
 import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import com.alpha10.probhatferi.R
 import com.alpha10.probhatferi.data.BracketPairMode
 import com.alpha10.probhatferi.data.CenterCropImageDrawable
@@ -76,7 +83,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         fun onCancelVoiceTyping()
         fun onSuggestionSelected(word: String)
         fun onExtraSymbolSelected(item: ExtraSymbolItem)
-        fun onEmojiSelected(emoji: String)
+        fun onEmojiSelected(emoji: String, baseEmoji: String? = null)
         fun onEditingAction(action: EditingAction, selectMode: Boolean = false)
         fun onPasteClipboardItem(entry: ClipboardEntry)
         fun onTogglePinClipboardItem(entry: ClipboardEntry)
@@ -91,10 +98,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var shiftState: ShiftState = ShiftState.OFF
     private var displayMode: DisplayPanelMode = DisplayPanelMode.NORMAL
     private var activeSymbolCategory: SymbolCategory = SymbolCategory.GENERAL
-    private var activeEmojiCategoryIndex: Int = 1 // Smileys by default
+    private var generalSymbolGridMode: Boolean = false
+    private var activeEmojiCategoryIndex: Int = 1
     private var isEditingSelectActive: Boolean = false
     private var isSystemDark: Boolean = true
     private var isSensitiveField: Boolean = false
+    private val localPreferredVariants = HashMap<String, String>()
+    private var symbolLoadGeneration: Int = 0
+    private var emojiLoadGeneration: Int = 0
 
     private enum class ClipboardTab {
         PINNED,
@@ -189,16 +200,30 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val prevSystemDark = isSystemDark
         settings = newSettings
         isSystemDark = systemDark
+        newSettings.preferredEmojiVariants.forEach { (k, v) ->
+            localPreferredVariants[k] = v
+        }
         if (oldSettings.defaultLanguage != newSettings.defaultLanguage) {
             language = newSettings.defaultLanguage
         }
         if (displayMode != DisplayPanelMode.SYMBOL) {
             activeSymbolCategory = SymbolCategory.GENERAL
+            generalSymbolGridMode = false
+        }
+        if (displayMode == DisplayPanelMode.CLIPBOARD && isClipboardHiddenInPassword()) {
+            displayMode = DisplayPanelMode.NORMAL
         }
 
         val coreChanged = prevSystemDark != systemDark ||
-            oldSettings.copy(recentSymbols = emptyList(), recentEmojis = emptyList()) !=
-            newSettings.copy(recentSymbols = emptyList(), recentEmojis = emptyList())
+            oldSettings.copy(
+                recentSymbols = emptyList(),
+                recentEmojis = emptyList(),
+                preferredEmojiVariants = emptyMap()
+            ) != newSettings.copy(
+                recentSymbols = emptyList(),
+                recentEmojis = emptyList(),
+                preferredEmojiVariants = emptyMap()
+            )
 
         if (coreChanged) {
             render()
@@ -225,6 +250,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             if (displayMode == DisplayPanelMode.SYMBOL) {
                 displayMode = DisplayPanelMode.NORMAL
                 activeSymbolCategory = SymbolCategory.GENERAL
+                generalSymbolGridMode = false
             }
             render()
         }
@@ -237,10 +263,21 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     fun setSensitiveField(sensitive: Boolean) {
         if (isSensitiveField != sensitive) {
             isSensitiveField = sensitive
-            if (displayMode == DisplayPanelMode.CLIPBOARD) {
-                renderDisplayArea(resolveColors())
+            if (displayMode == DisplayPanelMode.CLIPBOARD && isClipboardHiddenInPassword()) {
+                displayMode = DisplayPanelMode.NORMAL
+                render()
+            } else {
+                val colors = resolveColors()
+                renderToolbar(colors)
+                if (displayMode == DisplayPanelMode.CLIPBOARD) {
+                    renderDisplayArea(colors)
+                }
             }
         }
+    }
+
+    private fun isClipboardHiddenInPassword(): Boolean {
+        return isSensitiveField && !settings.clipboardInPasswordFieldsEnabled
     }
 
     fun setSuggestions(newSuggestions: List<String>) {
@@ -294,12 +331,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     fun resetToMainPanel(forceRender: Boolean = false) {
         val stateChanged = displayMode != DisplayPanelMode.NORMAL ||
             activeSymbolCategory != SymbolCategory.GENERAL ||
+            generalSymbolGridMode ||
             shiftState != ShiftState.OFF ||
             pendingConfirmation != null ||
             isEditingSelectActive ||
             activeClipboardTab != ClipboardTab.RECENT
         displayMode = DisplayPanelMode.NORMAL
         activeSymbolCategory = SymbolCategory.GENERAL
+        generalSymbolGridMode = false
         shiftState = ShiftState.OFF
         pendingConfirmation = null
         isEditingSelectActive = false
@@ -585,17 +624,17 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
         SymbolLayout.CATEGORY_ORDER.forEachIndexed { idx, category ->
             val selected = category == activeSymbolCategory
-            val role = if (category == SymbolCategory.BANGLA || category == SymbolCategory.LEKHA) {
-                KeyFontRole.BENGALI
-            } else {
-                KeyFontRole.ENGLISH
-            }
             val tab = TextView(context).apply {
                 text = category.title
                 setTextColor(if (selected) colors.toolbarActiveIcon else colors.contextText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                typeface = fontManager.resolveTypeface(category.title, role, settings.keyFontWeight.weight)
+                typeface = fontManager.resolveTypeface(
+                    category.title,
+                    KeyFontRole.ENGLISH,
+                    settings.keyFontWeight.weight
+                )
                 gravity = Gravity.CENTER
+                maxLines = 1
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = roundedDrawable(
                     if (selected) colors.toolbarActiveBg else colors.contextBg,
@@ -605,6 +644,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     performKeyFeedback(this)
                     if (activeSymbolCategory != category) {
                         activeSymbolCategory = category
+                        generalSymbolGridMode = false
                         shiftState = ShiftState.OFF
                         renderContextRow(colors)
                         renderDisplayArea(colors)
@@ -620,7 +660,34 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
 
         scroll.addView(row)
-        contextRowContainer.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        contextRowContainer.addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+
+        if (activeSymbolCategory == SymbolCategory.GENERAL) {
+            val toggleBtn = TextView(context).apply {
+                text = if (generalSymbolGridMode) "Keypad" else "All"
+                setTextColor(if (generalSymbolGridMode) colors.toolbarActiveIcon else colors.contextText)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                typeface = fontManager.resolveTypeface(text.toString(), KeyFontRole.ENGLISH, 600)
+                gravity = Gravity.CENTER
+                setPadding(dp(9), dp(3), dp(9), dp(3))
+                background = roundedDrawable(
+                    if (generalSymbolGridMode) colors.toolbarActiveBg else colors.specialBg,
+                    7
+                )
+                setOnClickListener {
+                    performKeyFeedback(this)
+                    generalSymbolGridMode = !generalSymbolGridMode
+                    renderContextRow(colors)
+                    renderDisplayArea(colors)
+                }
+            }
+            contextRowContainer.addView(
+                toggleBtn,
+                LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply {
+                    marginStart = dp(4)
+                }
+            )
+        }
     }
 
     // ========== SECTION 2: MAIN TOOLBAR (SETTINGS, THEME, EMOJI, MIC, CLIPBOARD, KEYBOARD) ==========
@@ -643,6 +710,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
+    private data class ToolbarActionItem(
+        val id: ToolbarHighlight,
+        val iconRes: Int,
+        val contentDescription: String,
+        val isActive: Boolean,
+        val isMic: Boolean = false,
+        val onClick: () -> Unit
+    )
+
     private fun renderToolbar(colors: ResolvedThemePalette) {
         toolbarContainer.removeAllViews()
         val borderAlpha = Color.argb(
@@ -662,79 +738,105 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val themeIcon = if (darkActive) R.drawable.ic_sun else R.drawable.ic_moon
         val activeHighlight = resolveToolbarHighlight()
 
-        val actions: List<Triple<Int, String, Pair<Boolean, () -> Unit>>> = listOf(
-            Triple(
-                R.drawable.ic_settings,
-                context.getString(R.string.toolbar_settings),
-                false to {
+        val actions = buildList {
+            add(
+                ToolbarActionItem(
+                    id = ToolbarHighlight.NONE,
+                    iconRes = R.drawable.ic_settings,
+                    contentDescription = context.getString(R.string.toolbar_settings),
+                    isActive = false
+                ) {
                     cancelVoiceIfActive()
                     listener?.onOpenSettings()
                 }
-            ),
-            Triple(
-                themeIcon,
-                context.getString(R.string.toolbar_theme),
-                false to {
+            )
+            add(
+                ToolbarActionItem(
+                    id = ToolbarHighlight.NONE,
+                    iconRes = themeIcon,
+                    contentDescription = context.getString(R.string.toolbar_theme),
+                    isActive = false
+                ) {
                     val next = if (darkActive) KeyboardThemeMode.LIGHT else KeyboardThemeMode.DARK
                     listener?.onThemeToggleRequested(next)
                 }
-            ),
-            Triple(
-                R.drawable.ic_emoji,
-                context.getString(R.string.toolbar_emoji),
-                (activeHighlight == ToolbarHighlight.EMOJI) to {
+            )
+            add(
+                ToolbarActionItem(
+                    id = ToolbarHighlight.EMOJI,
+                    iconRes = R.drawable.ic_emoji,
+                    contentDescription = context.getString(R.string.toolbar_emoji),
+                    isActive = activeHighlight == ToolbarHighlight.EMOJI
+                ) {
                     cancelVoiceIfActive()
                     isEditingSelectActive = false
-                    displayMode = if (displayMode == DisplayPanelMode.EMOJI) {
-                        DisplayPanelMode.NORMAL
+                    if (displayMode == DisplayPanelMode.EMOJI) {
+                        displayMode = DisplayPanelMode.NORMAL
                     } else {
-                        DisplayPanelMode.EMOJI
+                        // Default to Recent tab; if empty, show Smileys & Emotion automatically.
+                        activeEmojiCategoryIndex = if (settings.recentEmojis.isNotEmpty()) 0 else 1
+                        displayMode = DisplayPanelMode.EMOJI
                     }
                     activeSymbolCategory = SymbolCategory.GENERAL
+                    generalSymbolGridMode = false
                     render()
                 }
-            ),
-            Triple(
-                R.drawable.ic_mic,
-                context.getString(R.string.toolbar_mic),
-                (activeHighlight == ToolbarHighlight.MIC) to {
+            )
+            add(
+                ToolbarActionItem(
+                    id = ToolbarHighlight.MIC,
+                    iconRes = R.drawable.ic_mic,
+                    contentDescription = context.getString(R.string.toolbar_mic),
+                    isActive = activeHighlight == ToolbarHighlight.MIC,
+                    isMic = true
+                ) {
                     isEditingSelectActive = false
                     if (!isVoiceListening && displayMode != DisplayPanelMode.NORMAL) {
                         displayMode = DisplayPanelMode.NORMAL
                         activeSymbolCategory = SymbolCategory.GENERAL
+                        generalSymbolGridMode = false
                         render()
                     }
                     listener?.onToggleVoiceTyping()
                 }
-            ),
-            Triple(
-                R.drawable.ic_clipboard,
-                context.getString(R.string.toolbar_clipboard),
-                (activeHighlight == ToolbarHighlight.CLIPBOARD) to {
-                    cancelVoiceIfActive()
-                    isEditingSelectActive = false
-                    pendingConfirmation = null
-                    if (displayMode == DisplayPanelMode.CLIPBOARD) {
-                        displayMode = DisplayPanelMode.NORMAL
-                    } else {
-                        activeClipboardTab = ClipboardTab.RECENT
-                        displayMode = DisplayPanelMode.CLIPBOARD
-                        listener?.onClipboardOpened()
+            )
+            if (!isClipboardHiddenInPassword()) {
+                add(
+                    ToolbarActionItem(
+                        id = ToolbarHighlight.CLIPBOARD,
+                        iconRes = R.drawable.ic_clipboard,
+                        contentDescription = context.getString(R.string.toolbar_clipboard),
+                        isActive = activeHighlight == ToolbarHighlight.CLIPBOARD
+                    ) {
+                        cancelVoiceIfActive()
+                        isEditingSelectActive = false
+                        pendingConfirmation = null
+                        if (displayMode == DisplayPanelMode.CLIPBOARD) {
+                            displayMode = DisplayPanelMode.NORMAL
+                        } else {
+                            activeClipboardTab = ClipboardTab.RECENT
+                            displayMode = DisplayPanelMode.CLIPBOARD
+                            listener?.onClipboardOpened()
+                        }
+                        activeSymbolCategory = SymbolCategory.GENERAL
+                        generalSymbolGridMode = false
+                        render()
                     }
-                    activeSymbolCategory = SymbolCategory.GENERAL
-                    render()
-                }
-            ),
-            // Far-right Keyboard tab: returns from any panel/sub-panel to Main Keyboard and highlights only in NORMAL
-            Triple(
-                R.drawable.ic_keyboard_return,
-                context.getString(R.string.toolbar_reset_keyboard),
-                (activeHighlight == ToolbarHighlight.KEYBOARD) to {
+                )
+            }
+            add(
+                ToolbarActionItem(
+                    id = ToolbarHighlight.KEYBOARD,
+                    iconRes = R.drawable.ic_keyboard_return,
+                    contentDescription = context.getString(R.string.toolbar_reset_keyboard),
+                    isActive = activeHighlight == ToolbarHighlight.KEYBOARD
+                ) {
                     cancelVoiceIfActive()
                     isEditingSelectActive = false
                     if (displayMode != DisplayPanelMode.NORMAL || shiftState != ShiftState.OFF) {
                         displayMode = DisplayPanelMode.NORMAL
                         activeSymbolCategory = SymbolCategory.GENERAL
+                        generalSymbolGridMode = false
                         shiftState = ShiftState.OFF
                         dismissPopups()
                         render()
@@ -743,31 +845,30 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     }
                 }
             )
-        )
+        }
 
-        actions.forEachIndexed { idx, (iconRes, desc, stateAndAction) ->
-            val (active, onClick) = stateAndAction
-            val isMicActive = idx == 3 && active
+        actions.forEachIndexed { idx, item ->
+            val isMicActive = item.isMic && item.isActive
             val pillBg = when {
                 isMicActive -> Color.parseColor("#EF4444")
-                active -> colors.toolbarActiveBg
+                item.isActive -> colors.toolbarActiveBg
                 else -> Color.TRANSPARENT
             }
             val iconTint = when {
                 isMicActive -> Color.WHITE
-                active -> colors.toolbarActiveIcon
+                item.isActive -> colors.toolbarActiveIcon
                 else -> colors.toolbarIcon
             }
             val btn = FrameLayout(context).apply {
                 background = if (pillBg == Color.TRANSPARENT) null else roundedDrawable(pillBg, 8)
-                contentDescription = desc
+                contentDescription = item.contentDescription
                 setOnClickListener {
                     performKeyFeedback(this)
-                    onClick()
+                    item.onClick()
                 }
             }
             val iv = ImageView(context).apply {
-                setImageResource(iconRes)
+                setImageResource(item.iconRes)
                 setColorFilter(iconTint)
             }
             btn.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
@@ -792,7 +893,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         when (displayMode) {
             DisplayPanelMode.NORMAL -> renderNormalKeyboard(colors)
             DisplayPanelMode.SYMBOL -> {
-                if (activeSymbolCategory == SymbolCategory.GENERAL) {
+                if (activeSymbolCategory == SymbolCategory.GENERAL && !generalSymbolGridMode) {
+                    // Warm General category JSON lazily in background without touching other categories.
+                    SymbolLayout.loadCategoryAsync(context, SymbolCategory.GENERAL) { }
                     renderGeneralSymbolKeyboard(colors)
                 } else {
                     renderCategorySymbolPanel(colors)
@@ -1055,72 +1158,90 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private fun renderCategorySymbolPanel(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply { orientation = VERTICAL }
         val spacingPx = dp(settings.keySpacingDp)
-        val items = SymbolLayout.itemsForCategory(activeSymbolCategory, settings.recentSymbols)
+        val category = activeSymbolCategory
+        val requestGen = ++symbolLoadGeneration
 
-        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
-        val content = LinearLayout(context).apply { orientation = VERTICAL }
+        val columns = when (category) {
+            SymbolCategory.BANGLA, SymbolCategory.GREEK, SymbolCategory.CURRENCY -> 7
+            SymbolCategory.MATH, SymbolCategory.SUPERSCRIPT_SUBSCRIPT, SymbolCategory.SHAPES -> 8
+            else -> 6
+        }
 
-        if (items.isEmpty()) {
-            val emptyTv = TextView(context).apply {
-                text = context.getString(R.string.recent_symbols_empty)
-                setTextColor(colors.muted)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-                typeface = fontManager.resolveTypeface(
-                    text.toString(),
-                    KeyFontRole.BENGALI,
-                    settings.keyFontWeight.weight
+        val gridHost = FrameLayout(context)
+        val cellHeightPx = dp(settings.keyHeightDp.coerceIn(36, 46))
+        val adapter = SymbolGridAdapter(
+            colors = colors,
+            cellHeightPx = cellHeightPx,
+            cornerRadiusDp = settings.cornerRadiusDp,
+            symbolSizeSp = settings.symbolSizeSp.toFloat(),
+            spacingPx = spacingPx
+        ) { anchor, item ->
+            listener?.onExtraSymbolSelected(item)
+            if (settings.previewBubbleEnabled) {
+                showPreviewBubble(
+                    anchor = anchor,
+                    label = item.label,
+                    role = symbolFontRole(item.output),
+                    colors = colors,
+                    isSecondaryHighlight = false
                 )
-                gravity = Gravity.CENTER
-                setPadding(dp(16), dp(28), dp(16), dp(28))
-            }
-            content.addView(emptyTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
-        } else {
-            val columns = when (activeSymbolCategory) {
-                SymbolCategory.BANGLA, SymbolCategory.GREEK, SymbolCategory.CURRENCY -> 7
-                SymbolCategory.MATH -> 8
-                else -> 6
-            }
-            val rows = items.chunked(columns)
-            rows.forEachIndexed { rIdx, rowItems ->
-                val row = createRowLayout(spacingPx, horizontalPaddingPx = 0)
-                rowItems.forEachIndexed { cIdx, item ->
-                    val isTextLabel = item.label.length > 2
-                    val role = when {
-                        activeSymbolCategory == SymbolCategory.BANGLA -> KeyFontRole.BENGALI
-                        isTextLabel -> KeyFontRole.ENGLISH
-                        else -> symbolFontRole(item.output)
-                    }
-                    val btn = buildTextKey(
-                        label = item.label,
-                        hint = null,
-                        keyId = null,
-                        isSpecial = false,
-                        fontRole = role,
-                        colors = colors,
-                        directShiftChar = null,
-                        comboPopupOptions = emptyList(),
-                        textSizeOverrideSp = if (isTextLabel) 11f else settings.symbolSizeSp.toFloat(),
-                        enablePreviewBubble = true,
-                        onTap = { listener?.onExtraSymbolSelected(item) }
-                    )
-                    row.addView(
-                        btn,
-                        LayoutParams(0, dp(settings.keyHeightDp), 1f).apply {
-                            if (cIdx < rowItems.lastIndex) marginEnd = spacingPx
-                        }
-                    )
-                }
-                content.addView(
-                    row,
-                    LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                        if (rIdx < rows.lastIndex) bottomMargin = spacingPx
-                    }
-                )
+                schedulePreviewDismiss()
             }
         }
 
-        scroll.addView(content)
-        root.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+        val recyclerView = RecyclerView(context).apply {
+            layoutManager = GridLayoutManager(context, columns)
+            setHasFixedSize(true)
+            itemAnimator = null
+            setItemViewCacheSize(24)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            this.adapter = adapter
+        }
+        val emptyView = buildEmptyMessage(context.getString(R.string.recent_symbols_empty), colors).apply {
+            visibility = View.GONE
+        }
+        gridHost.addView(
+            recyclerView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        gridHost.addView(
+            emptyView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        )
+
+        fun applySymbolItems(items: List<ExtraSymbolItem>) {
+            if (requestGen != symbolLoadGeneration ||
+                displayMode != DisplayPanelMode.SYMBOL ||
+                activeSymbolCategory != category
+            ) {
+                return
+            }
+            if (items.isEmpty()) {
+                recyclerView.visibility = View.GONE
+                emptyView.visibility = View.VISIBLE
+            } else {
+                emptyView.visibility = View.GONE
+                recyclerView.visibility = View.VISIBLE
+                adapter.submitList(items)
+            }
+        }
+
+        if (category == SymbolCategory.RECENT) {
+            val recent = settings.recentSymbols.take(settings.recentSymbolsLimit.coerceAtMost(30))
+            applySymbolItems(recent)
+        } else {
+            val cached = SymbolLayout.getCachedCategory(category)
+            if (cached != null) {
+                applySymbolItems(cached)
+            } else {
+                recyclerView.visibility = View.GONE
+                SymbolLayout.loadCategoryAsync(context, category) { loaded ->
+                    applySymbolItems(loaded)
+                }
+            }
+        }
+
+        root.addView(gridHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
             bottomMargin = spacingPx
         })
         root.addView(
@@ -1147,7 +1268,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val canClearRecent = settings.clipboardEnabled && !isSensitiveField && recentEntries.isNotEmpty()
+        val blockedByPassword = isClipboardHiddenInPassword()
+        val canClearRecent = settings.clipboardEnabled && !blockedByPassword && recentEntries.isNotEmpty()
         val clearBtn = TextView(context).apply {
             text = context.getString(R.string.clipboard_clear_label)
             setTextColor(if (canClearRecent) Color.parseColor("#EF4444") else colors.muted)
@@ -1252,7 +1374,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             !settings.clipboardEnabled -> {
                 list.addView(buildEmptyMessage(context.getString(R.string.clipboard_disabled_msg), colors))
             }
-            isSensitiveField -> {
+            blockedByPassword -> {
                 list.addView(buildEmptyMessage(context.getString(R.string.clipboard_sensitive_hidden), colors))
             }
             visibleEntries.isEmpty() -> {
@@ -1270,6 +1392,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         gravity = Gravity.CENTER_VERTICAL
                         setPadding(dp(10), dp(8), dp(6), dp(8))
                         background = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
+                        setOnClickListener {
+                            performKeyFeedback(this)
+                            listener?.onPasteClipboardItem(entry)
+                            displayMode = DisplayPanelMode.NORMAL
+                            render()
+                        }
                     }
                     val tv = TextView(context).apply {
                         text = entry.text
@@ -1277,10 +1405,6 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
                         maxLines = 2
                         ellipsize = TextUtils.TruncateAt.END
-                        setOnClickListener {
-                            performKeyFeedback(this)
-                            listener?.onPasteClipboardItem(entry)
-                        }
                     }
                     card.addView(tv, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
 
@@ -1445,18 +1569,23 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        val safeCatIdx = activeEmojiCategoryIndex.coerceIn(0, EmojiCatalog.CATEGORIES.lastIndex)
+        activeEmojiCategoryIndex = safeCatIdx
         EmojiCatalog.CATEGORIES.forEachIndexed { idx, cat ->
-            val selected = idx == activeEmojiCategoryIndex
+            val selected = idx == safeCatIdx
             val tab = TextView(context).apply {
                 text = cat.title
                 setTextColor(if (selected) colors.toolbarActiveIcon else colors.text)
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                maxLines = 1
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = roundedDrawable(if (selected) colors.toolbarActiveBg else colors.specialBg, 7)
                 setOnClickListener {
                     performKeyFeedback(this)
-                    activeEmojiCategoryIndex = idx
-                    renderDisplayArea(colors)
+                    if (activeEmojiCategoryIndex != idx) {
+                        activeEmojiCategoryIndex = idx
+                        renderDisplayArea(colors)
+                    }
                 }
             }
             tabRow.addView(tab, LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)).apply {
@@ -1468,45 +1597,87 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             bottomMargin = dp(4)
         })
 
-        val currentCategory = EmojiCatalog.CATEGORIES[activeEmojiCategoryIndex]
-        val emojis = if (currentCategory.id == "recent") {
-            settings.recentEmojis
-        } else {
-            currentCategory.emojis
-        }
+        val currentCategory = EmojiCatalog.CATEGORIES[safeCatIdx]
+        val requestGen = ++emojiLoadGeneration
+        val gridHost = FrameLayout(context)
+        val cellHeightPx = dp(40)
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
-        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = false }
-        val grid = LinearLayout(context).apply { orientation = VERTICAL }
-
-        if (emojis.isEmpty()) {
-            grid.addView(buildEmptyMessage(context.getString(R.string.recent_emojis_empty), colors))
-        } else {
-            val rows = emojis.chunked(8)
-            rows.forEachIndexed { rIdx, rowItems ->
-                val row = createRowLayout(dp(3), horizontalPaddingPx = 0)
-                rowItems.forEachIndexed { cIdx, emoji ->
-                    val cell = TextView(context).apply {
-                        text = emoji
-                        typeface = fontManager.resolveTypeface(emoji, KeyFontRole.EMOJI, 400)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 21f)
-                        gravity = Gravity.CENTER
-                        background = roundedDrawable(colors.keyBg, settings.cornerRadiusDp)
-                        setOnClickListener {
-                            performKeyFeedback(this)
-                            listener?.onEmojiSelected(emoji)
-                        }
-                    }
-                    row.addView(cell, LayoutParams(0, dp(38), 1f).apply {
-                        if (cIdx < rowItems.lastIndex) marginEnd = dp(3)
-                    })
+        lateinit var emojiAdapter: EmojiGridAdapter
+        emojiAdapter = EmojiGridAdapter(
+            colors = colors,
+            cellHeightPx = cellHeightPx,
+            cornerRadiusDp = settings.cornerRadiusDp,
+            touchSlop = touchSlop,
+            preferredVariants = localPreferredVariants,
+            onEmojiTap = { chosenEmoji, entry ->
+                listener?.onEmojiSelected(chosenEmoji, entry.base)
+            },
+            onEmojiLongPress = { anchor, entry, adapterPos ->
+                showEmojiVariantPopup(
+                    anchor = anchor,
+                    entry = entry,
+                    colors = colors
+                ) { chosenVariant ->
+                    localPreferredVariants[entry.base] = chosenVariant
+                    listener?.onEmojiSelected(chosenVariant, entry.base)
+                    emojiAdapter.notifyItemChanged(adapterPos)
                 }
-                grid.addView(row, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                    if (rIdx < rows.lastIndex) bottomMargin = dp(3)
-                })
+            }
+        )
+
+        val recyclerView = RecyclerView(context).apply {
+            layoutManager = GridLayoutManager(context, 8)
+            setHasFixedSize(true)
+            itemAnimator = null
+            setItemViewCacheSize(24)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            this.adapter = emojiAdapter
+        }
+        val emptyView = buildEmptyMessage(context.getString(R.string.recent_emojis_empty), colors).apply {
+            visibility = View.GONE
+        }
+        gridHost.addView(
+            recyclerView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        gridHost.addView(
+            emptyView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        )
+
+        fun applyEmojiEntries(items: List<EmojiCatalog.EmojiEntry>) {
+            if (requestGen != emojiLoadGeneration ||
+                displayMode != DisplayPanelMode.EMOJI ||
+                activeEmojiCategoryIndex != safeCatIdx
+            ) {
+                return
+            }
+            if (items.isEmpty()) {
+                recyclerView.visibility = View.GONE
+                emptyView.visibility = View.VISIBLE
+            } else {
+                emptyView.visibility = View.GONE
+                recyclerView.visibility = View.VISIBLE
+                emojiAdapter.submitList(items)
             }
         }
-        scroll.addView(grid)
-        root.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+
+        if (currentCategory.id == "recent") {
+            applyEmojiEntries(EmojiCatalog.buildRecentEntries(settings.recentEmojis))
+        } else {
+            val cached = EmojiCatalog.getCachedCategory(currentCategory.id)
+            if (cached != null) {
+                applyEmojiEntries(cached)
+            } else {
+                recyclerView.visibility = View.GONE
+                EmojiCatalog.loadCategoryAsync(context, currentCategory.id) { loaded ->
+                    applyEmojiEntries(loaded)
+                }
+            }
+        }
+
+        root.addView(gridHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
             bottomMargin = dp(4)
         })
 
@@ -1553,6 +1724,345 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
+    private fun showEmojiVariantPopup(
+        anchor: View,
+        entry: EmojiCatalog.EmojiEntry,
+        colors: ResolvedThemePalette,
+        onVariantChosen: (String) -> Unit
+    ) {
+        if (entry.variants.isEmpty() || anchor.windowToken == null) return
+        dismissPopups()
+
+        val choices = (listOf(entry.base) + entry.variants).distinct()
+        val columns = if (choices.size <= 6) choices.size else 5
+        val cellW = dp(40)
+        val cellH = dp(42)
+
+        val grid = GridLayout(context).apply {
+            columnCount = columns
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = GradientDrawable().apply {
+                setColor(colors.specialBg)
+                cornerRadius = dp(10).toFloat()
+                setStroke(dp(1), colors.accent)
+            }
+        }
+
+        choices.forEach { emojiVariant ->
+            val btn = TextView(context).apply {
+                text = emojiVariant
+                typeface = Typeface.DEFAULT
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+                background = roundedDrawable(colors.keyBg, 7)
+                setOnClickListener {
+                    performKeyFeedback(this)
+                    dismissPopups()
+                    onVariantChosen(emojiVariant)
+                }
+            }
+            val lp = GridLayout.LayoutParams().apply {
+                width = cellW
+                height = cellH
+                setMargins(dp(2), dp(2), dp(2), dp(2))
+            }
+            grid.addView(btn, lp)
+        }
+
+        grid.measure(
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+            MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+        )
+        val popupW = grid.measuredWidth
+        val popupH = grid.measuredHeight
+
+        val popup = PopupWindow(
+            grid,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            false
+        ).apply {
+            isOutsideTouchable = true
+            elevation = dp(8).toFloat()
+        }
+
+        val anchorLoc = IntArray(2)
+        anchor.getLocationInWindow(anchorLoc)
+        val screenWidth = resources.displayMetrics.widthPixels
+        val screenHeight = resources.displayMetrics.heightPixels
+        val targetX = (anchorLoc[0] + (anchor.width / 2) - (popupW / 2))
+            .coerceIn(dp(4), (screenWidth - popupW - dp(4)).coerceAtLeast(dp(4)))
+        val targetY = (anchorLoc[1] - popupH - dp(6))
+            .coerceIn(dp(4), (screenHeight - popupH - dp(4)).coerceAtLeast(dp(4)))
+
+        runCatching {
+            popup.showAtLocation(this@ProbhatKeyboardView, Gravity.NO_GRAVITY, targetX, targetY)
+            activePopup = popup
+        }
+    }
+
+    private inner class EmojiGridAdapter(
+        private val colors: ResolvedThemePalette,
+        private val cellHeightPx: Int,
+        private val cornerRadiusDp: Int,
+        private val touchSlop: Int,
+        private val preferredVariants: Map<String, String>,
+        private val onEmojiTap: (displayedEmoji: String, entry: EmojiCatalog.EmojiEntry) -> Unit,
+        private val onEmojiLongPress: (anchor: View, entry: EmojiCatalog.EmojiEntry, adapterPos: Int) -> Unit
+    ) : RecyclerView.Adapter<EmojiGridAdapter.VH>() {
+
+        private var items: List<EmojiCatalog.EmojiEntry> = emptyList()
+        private val dotColor = Color.argb(
+            185,
+            Color.red(colors.muted),
+            Color.green(colors.muted),
+            Color.blue(colors.muted)
+        )
+
+        fun submitList(newItems: List<EmojiCatalog.EmojiEntry>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val cellBg = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), roundedDrawable(colors.activeBlue, cornerRadiusDp))
+                addState(StateSet.WILD_CARD, roundedDrawable(colors.keyBg, cornerRadiusDp))
+            }
+            val dotDrawable = GradientDrawable().apply {
+                shape = GradientDrawable.OVAL
+                setColor(dotColor)
+            }
+            val container = FrameLayout(parent.context).apply {
+                background = cellBg
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    cellHeightPx
+                ).apply {
+                    val m = dp(2)
+                    setMargins(m, m, m, m)
+                }
+            }
+            val textView = TextView(parent.context).apply {
+                typeface = Typeface.DEFAULT
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                gravity = Gravity.CENTER
+                includeFontPadding = false
+            }
+            container.addView(
+                textView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+            val variantDot = View(parent.context).apply {
+                background = dotDrawable
+                visibility = View.GONE
+            }
+            container.addView(
+                variantDot,
+                FrameLayout.LayoutParams(dp(4), dp(4), Gravity.BOTTOM or Gravity.END).apply {
+                    marginEnd = dp(3)
+                    bottomMargin = dp(3)
+                }
+            )
+            return VH(container, textView, variantDot)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            holder.bind(items[position])
+        }
+
+        inner class VH(
+            private val container: FrameLayout,
+            private val textView: TextView,
+            private val variantDot: View
+        ) : RecyclerView.ViewHolder(container) {
+
+            private var boundEntry: EmojiCatalog.EmojiEntry? = null
+            private var boundDisplayEmoji: String = ""
+            private var longPressFired = false
+            private var pointerCancelled = false
+            private var downRawX = 0f
+            private var downRawY = 0f
+
+            private val longPressRunnable = Runnable {
+                val entry = boundEntry ?: return@Runnable
+                if (pointerCancelled || entry.variants.isEmpty() || !container.isAttachedToWindow) {
+                    return@Runnable
+                }
+                longPressFired = true
+                container.isPressed = false
+                container.parent?.requestDisallowInterceptTouchEvent(true)
+                performKeyFeedback(container)
+                val pos = bindingAdapterPosition
+                if (pos != RecyclerView.NO_POSITION) {
+                    onEmojiLongPress(container, entry, pos)
+                }
+            }
+
+            init {
+                container.setOnTouchListener { v, event ->
+                    val entry = boundEntry ?: return@setOnTouchListener false
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            longPressFired = false
+                            pointerCancelled = false
+                            downRawX = event.rawX
+                            downRawY = event.rawY
+                            v.isPressed = true
+                            if (entry.variants.isNotEmpty()) {
+                                handler.postDelayed(longPressRunnable, 350L)
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!pointerCancelled &&
+                                (abs(event.rawX - downRawX) > touchSlop || abs(event.rawY - downRawY) > touchSlop)
+                            ) {
+                                pointerCancelled = true
+                                handler.removeCallbacks(longPressRunnable)
+                                v.isPressed = false
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            pointerCancelled = true
+                            handler.removeCallbacks(longPressRunnable)
+                            v.isPressed = false
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            handler.removeCallbacks(longPressRunnable)
+                            v.isPressed = false
+                            if (!longPressFired && !pointerCancelled) {
+                                performKeyFeedback(v)
+                                onEmojiTap(boundDisplayEmoji, entry)
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+
+            fun bind(entry: EmojiCatalog.EmojiEntry) {
+                boundEntry = entry
+                val preferred = if (entry.variants.isNotEmpty()) preferredVariants[entry.base] else null
+                boundDisplayEmoji = entry.displayOverride ?: preferred ?: entry.base
+                textView.text = boundDisplayEmoji
+                variantDot.visibility = if (entry.variants.isNotEmpty()) View.VISIBLE else View.GONE
+            }
+        }
+    }
+
+    private inner class SymbolGridAdapter(
+        private val colors: ResolvedThemePalette,
+        private val cellHeightPx: Int,
+        private val cornerRadiusDp: Int,
+        private val symbolSizeSp: Float,
+        private val spacingPx: Int,
+        private val onSymbolTap: (anchor: View, item: ExtraSymbolItem) -> Unit
+    ) : RecyclerView.Adapter<SymbolGridAdapter.VH>() {
+
+        private var items: List<ExtraSymbolItem> = emptyList()
+        private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        private val marginHalf = (spacingPx / 2).coerceAtLeast(dp(2))
+        private val unicodeTypeface = fontManager.resolveTypeface("∑", KeyFontRole.UNICODE_SYMBOL, settings.keyFontWeight.weight)
+        private val bengaliTypeface = fontManager.resolveTypeface("।", KeyFontRole.BENGALI, settings.keyFontWeight.weight)
+        private val asciiTypeface = fontManager.resolveTypeface("@", KeyFontRole.ASCII_SYMBOL, settings.keyFontWeight.weight)
+
+        fun submitList(newItems: List<ExtraSymbolItem>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val bg = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_pressed), roundedDrawable(colors.activeBlue, cornerRadiusDp))
+                addState(StateSet.WILD_CARD, keyDrawable(colors.keyBg, colors, isPressed = false))
+            }
+            val tv = TextView(parent.context).apply {
+                background = bg
+                setTextColor(colors.text)
+                gravity = Gravity.CENTER
+                includeFontPadding = true
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    cellHeightPx
+                ).apply {
+                    setMargins(marginHalf, marginHalf, marginHalf, marginHalf)
+                }
+            }
+            return VH(tv)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            holder.bind(items[position])
+        }
+
+        inner class VH(private val tv: TextView) : RecyclerView.ViewHolder(tv) {
+            private var boundItem: ExtraSymbolItem? = null
+            private var downRawX = 0f
+            private var downRawY = 0f
+            private var moved = false
+
+            init {
+                tv.setOnTouchListener { v, event ->
+                    val item = boundItem ?: return@setOnTouchListener false
+                    when (event.actionMasked) {
+                        MotionEvent.ACTION_DOWN -> {
+                            moved = false
+                            downRawX = event.rawX
+                            downRawY = event.rawY
+                            v.isPressed = true
+                            true
+                        }
+                        MotionEvent.ACTION_MOVE -> {
+                            if (!moved && (abs(event.rawX - downRawX) > touchSlop || abs(event.rawY - downRawY) > touchSlop)) {
+                                moved = true
+                                v.isPressed = false
+                            }
+                            true
+                        }
+                        MotionEvent.ACTION_CANCEL -> {
+                            moved = true
+                            v.isPressed = false
+                            true
+                        }
+                        MotionEvent.ACTION_UP -> {
+                            v.isPressed = false
+                            if (!moved) {
+                                performKeyFeedback(v)
+                                onSymbolTap(v, item)
+                            }
+                            true
+                        }
+                        else -> false
+                    }
+                }
+            }
+
+            fun bind(item: ExtraSymbolItem) {
+                boundItem = item
+                tv.text = item.label
+                val isTextLabel = item.label.length > 2
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isTextLabel) 11f else symbolSizeSp)
+                tv.typeface = when {
+                    item.output.any { it in '\u0980'..'\u09FF' } -> bengaliTypeface
+                    isTextLabel || item.output.all { it.code in 0x20..0x7E } -> asciiTypeface
+                    else -> unicodeTypeface
+                }
+            }
+        }
+    }
+
     private fun renderEditingPanel(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply {
             orientation = VERTICAL
@@ -1588,6 +2098,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 onTap = {
                     if (isSelectKey) {
                         isEditingSelectActive = !isEditingSelectActive
+                        listener?.onEditingAction(EditingAction.SELECT, isEditingSelectActive)
                         renderDisplayArea(resolveColors())
                     } else {
                         listener?.onEditingAction(action, isEditingSelectActive)
@@ -1650,6 +2161,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 onTap = {
                     cancelVoiceIfActive()
                     isEditingSelectActive = false
+                    listener?.onEditingAction(EditingAction.SELECT, false)
                     displayMode = DisplayPanelMode.NORMAL
                     render()
                 }
@@ -1672,6 +2184,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 textColorOverride = if (isEditingSelectActive) colors.toolbarActiveIcon else colors.specialKeyText,
                 onTap = {
                     isEditingSelectActive = !isEditingSelectActive
+                    listener?.onEditingAction(EditingAction.SELECT, isEditingSelectActive)
                     renderDisplayArea(resolveColors())
                 }
             ),

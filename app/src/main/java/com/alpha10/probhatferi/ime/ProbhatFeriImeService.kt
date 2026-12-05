@@ -1,6 +1,7 @@
 package com.alpha10.probhatferi.ime
 
 import android.Manifest
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -171,6 +172,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             candidatesStart,
             candidatesEnd
         )
+        inputHelper.notifyExternalSelectionChanged(newSelStart, newSelEnd)
         refreshSuggestions()
     }
 
@@ -265,11 +267,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             settings = currentSettings,
             profile = editorProfile
         )
-        serviceScope.launch {
-            settingsRepository.recordRecentSymbol(
-                ExtraSymbolItem(symbol, symbol),
-                currentSettings.recentSymbolsLimit
-            )
+        if (!editorProfile.isPassword) {
+            serviceScope.launch(Dispatchers.IO) {
+                settingsRepository.recordRecentSymbol(
+                    ExtraSymbolItem(symbol, symbol),
+                    currentSettings.recentSymbolsLimit
+                )
+            }
         }
         refreshSuggestions()
     }
@@ -348,22 +352,27 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onExtraSymbolSelected(item: ExtraSymbolItem) {
         inputHelper.commitSmartPunctuation(currentInputConnection, item.output, currentSettings, editorProfile)
-        serviceScope.launch {
-            settingsRepository.recordRecentSymbol(item, currentSettings.recentSymbolsLimit)
+        if (!editorProfile.isPassword) {
+            serviceScope.launch(Dispatchers.IO) {
+                settingsRepository.recordRecentSymbol(item, currentSettings.recentSymbolsLimit)
+            }
         }
         refreshSuggestions()
     }
 
-    override fun onEmojiSelected(emoji: String) {
+    override fun onEmojiSelected(emoji: String, baseEmoji: String?) {
         inputHelper.commitText(currentInputConnection, emoji)
-        serviceScope.launch {
-            settingsRepository.recordRecentEmoji(emoji)
+        if (!editorProfile.isPassword) {
+            serviceScope.launch(Dispatchers.IO) {
+                settingsRepository.recordRecentEmoji(emoji, baseEmoji)
+            }
         }
         refreshSuggestions()
     }
 
     override fun onEditingAction(action: EditingAction, selectMode: Boolean) {
-        val fallbackPaste = if (editorProfile.isPassword) null else latestClipboardItems.firstOrNull()?.text
+        val clipboardAllowed = !editorProfile.isPassword || currentSettings.clipboardInPasswordFieldsEnabled
+        val fallbackPaste = if (clipboardAllowed) latestClipboardItems.firstOrNull()?.text else null
         inputHelper.performEditingAction(
             ic = currentInputConnection,
             action = action,
@@ -379,8 +388,12 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onPasteClipboardItem(entry: ClipboardEntry) {
-        if (editorProfile.isPassword) return
-        inputHelper.commitPastedText(currentInputConnection, entry.text, currentSettings, editorProfile)
+        if (editorProfile.isPassword) {
+            if (!currentSettings.clipboardInPasswordFieldsEnabled) return
+            inputHelper.commitText(currentInputConnection, entry.text)
+        } else {
+            inputHelper.commitPastedText(currentInputConnection, entry.text, currentSettings, editorProfile)
+        }
         refreshSuggestions()
     }
 
@@ -424,16 +437,24 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     private fun captureClipboardChange() {
         if (!currentSettings.clipboardEnabled || editorProfile.isPassword) return
+        val clip = runCatching { clipboardManager?.primaryClip }.getOrNull() ?: return
+        val extras = clip.description?.extras
+        val isMarkedSensitive = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE, false) == true
+        } else {
+            extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+        }
+        if (isMarkedSensitive) return
+
         val clipText = runCatching {
-            clipboardManager?.primaryClip
-                ?.takeIf { it.itemCount > 0 }
+            clip.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)
                 ?.coerceToText(this)
                 ?.toString()
         }.getOrNull()
 
         if (!clipText.isNullOrBlank()) {
-            serviceScope.launch {
+            serviceScope.launch(Dispatchers.IO) {
                 clipboardRepository.addClip(
                     text = clipText,
                     maxLimit = currentSettings.clipboardHistoryLimit,

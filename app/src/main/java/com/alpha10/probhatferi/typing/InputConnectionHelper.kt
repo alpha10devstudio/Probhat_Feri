@@ -1,6 +1,7 @@
 package com.alpha10.probhatferi.typing
 
 import android.text.InputType
+import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.ExtractedTextRequest
@@ -9,6 +10,7 @@ import com.alpha10.probhatferi.data.BracketPairMode
 import com.alpha10.probhatferi.data.EditingAction
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
+import java.text.BreakIterator
 import java.util.Locale
 
 /**
@@ -42,9 +44,31 @@ class InputConnectionHelper {
     private var lastCaseCycleKey: String? = null
     private var lastCaseMode: Int = -1
     private var suppressSmartSpaceAfterBackspace = false
+    private var selectionAnchor: Int = -1
+    private var selectionFocus: Int = -1
+    private var preferredVerticalColumn: Int = -1
 
     fun resetSessionState() {
         suppressSmartSpaceAfterBackspace = false
+        clearSelectionAnchor()
+    }
+
+    fun clearSelectionAnchor() {
+        selectionAnchor = -1
+        selectionFocus = -1
+        preferredVerticalColumn = -1
+    }
+
+    fun notifyExternalSelectionChanged(selStart: Int, selEnd: Int) {
+        if (selectionAnchor < 0) return
+        val expectedMin = minOf(selectionAnchor, selectionFocus)
+        val expectedMax = maxOf(selectionAnchor, selectionFocus)
+        val actualMin = minOf(selStart, selEnd)
+        val actualMax = maxOf(selStart, selEnd)
+        if (actualMin != expectedMin || actualMax != expectedMax) {
+            // Editor cursor/selection changed externally (e.g. user tapped directly in text).
+            clearSelectionAnchor()
+        }
     }
 
     fun inspectEditor(info: EditorInfo?): EditorProfile {
@@ -550,11 +574,27 @@ class InputConnectionHelper {
         suppressSmartSpaceAfterBackspace = false
         return runCatching {
             when (action) {
-                EditingAction.SELECT -> true
-                EditingAction.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
-                EditingAction.CUT -> ic.performContextMenuAction(android.R.id.cut)
-                EditingAction.COPY -> ic.performContextMenuAction(android.R.id.copy)
+                EditingAction.SELECT -> {
+                    if (selectMode) {
+                        beginOrSyncSelectionAnchor(ic)
+                    } else {
+                        clearSelectionAnchor()
+                    }
+                    true
+                }
+                EditingAction.SELECT_ALL -> {
+                    clearSelectionAnchor()
+                    ic.performContextMenuAction(android.R.id.selectAll)
+                }
+                EditingAction.CUT -> {
+                    clearSelectionAnchor()
+                    ic.performContextMenuAction(android.R.id.cut)
+                }
+                EditingAction.COPY -> {
+                    ic.performContextMenuAction(android.R.id.copy)
+                }
                 EditingAction.PASTE -> {
+                    clearSelectionAnchor()
                     val ok = ic.performContextMenuAction(android.R.id.paste)
                     if (!ok && !pasteFallbackText.isNullOrEmpty()) {
                         commitPastedText(ic, pasteFallbackText, settings, profile)
@@ -562,40 +602,357 @@ class InputConnectionHelper {
                         ok
                     }
                 }
-                EditingAction.UNDO -> sendMetaKey(ic, KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
-                EditingAction.REDO -> sendMetaKey(
-                    ic,
-                    KeyEvent.KEYCODE_Z,
-                    KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
-                )
-                EditingAction.LEFT -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_LEFT, selectMode)
-                EditingAction.RIGHT -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_RIGHT, selectMode)
-                EditingAction.UP -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_UP, selectMode)
-                EditingAction.DOWN -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_DOWN, selectMode)
-                EditingAction.HOME -> moveOrSelect(ic, KeyEvent.KEYCODE_MOVE_HOME, selectMode)
-                EditingAction.END -> moveOrSelect(ic, KeyEvent.KEYCODE_MOVE_END, selectMode)
+                EditingAction.UNDO -> {
+                    clearSelectionAnchor()
+                    sendMetaKey(ic, KeyEvent.KEYCODE_Z, KeyEvent.META_CTRL_ON)
+                }
+                EditingAction.REDO -> {
+                    clearSelectionAnchor()
+                    sendMetaKey(
+                        ic,
+                        KeyEvent.KEYCODE_Z,
+                        KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
+                    )
+                }
+                EditingAction.LEFT -> moveOrSelect(ic, action, KeyEvent.KEYCODE_DPAD_LEFT, selectMode)
+                EditingAction.RIGHT -> moveOrSelect(ic, action, KeyEvent.KEYCODE_DPAD_RIGHT, selectMode)
+                EditingAction.UP -> moveOrSelect(ic, action, KeyEvent.KEYCODE_DPAD_UP, selectMode)
+                EditingAction.DOWN -> moveOrSelect(ic, action, KeyEvent.KEYCODE_DPAD_DOWN, selectMode)
+                EditingAction.HOME -> moveOrSelect(ic, action, KeyEvent.KEYCODE_MOVE_HOME, selectMode)
+                EditingAction.END -> moveOrSelect(ic, action, KeyEvent.KEYCODE_MOVE_END, selectMode)
             }
         }.getOrDefault(false)
     }
 
-    private fun moveOrSelect(ic: InputConnection, keyCode: Int, selectMode: Boolean): Boolean {
-        return if (selectMode) {
-            sendMetaKey(ic, keyCode, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
-        } else {
-            sendTapKey(ic, keyCode)
+    private fun beginOrSyncSelectionAnchor(ic: InputConnection) {
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0) ?: return
+        if (extracted.selectionStart < 0 || extracted.selectionEnd < 0) return
+        selectionAnchor = extracted.selectionStart
+        selectionFocus = extracted.selectionEnd
+        preferredVerticalColumn = -1
+    }
+
+    private fun moveOrSelect(
+        ic: InputConnection,
+        action: EditingAction,
+        keyCode: Int,
+        selectMode: Boolean
+    ): Boolean {
+        if (!selectMode) {
+            clearSelectionAnchor()
+            return moveWithoutSelection(ic, action, keyCode)
+        }
+
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val fullText = extracted?.text?.toString()
+        if (extracted != null && fullText != null && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0) {
+            val offset = extracted.startOffset.coerceAtLeast(0)
+            val docEndBound = offset + fullText.length
+            val rawStart = extracted.selectionStart.coerceIn(offset, docEndBound)
+            val rawEnd = extracted.selectionEnd.coerceIn(offset, docEndBound)
+
+            if (selectionAnchor < 0 || selectionFocus < 0) {
+                if (rawStart == rawEnd) {
+                    selectionAnchor = rawStart
+                    selectionFocus = rawEnd
+                } else {
+                    // Existing selection without prior anchor: choose logical anchor opposite initial direction
+                    when (action) {
+                        EditingAction.LEFT, EditingAction.UP, EditingAction.HOME -> {
+                            selectionAnchor = maxOf(rawStart, rawEnd)
+                            selectionFocus = minOf(rawStart, rawEnd)
+                        }
+                        else -> {
+                            selectionAnchor = minOf(rawStart, rawEnd)
+                            selectionFocus = maxOf(rawStart, rawEnd)
+                        }
+                    }
+                }
+            } else {
+                selectionAnchor = selectionAnchor.coerceIn(offset, docEndBound)
+                selectionFocus = selectionFocus.coerceIn(offset, docEndBound)
+            }
+
+            val localFocus = (selectionFocus - offset).coerceIn(0, fullText.length)
+            val nextLocalFocus = computeMovedIndex(fullText, localFocus, action)
+            val nextDocFocus = (offset + nextLocalFocus).coerceIn(offset, docEndBound)
+            selectionFocus = nextDocFocus
+            if (ic.setSelection(selectionAnchor, nextDocFocus)) {
+                return true
+            }
+        }
+
+        // Fallback for restricted editors (e.g. WebView / custom views without ExtractedText)
+        return sendShiftedNavigationKey(ic, keyCode)
+    }
+
+    private fun moveWithoutSelection(
+        ic: InputConnection,
+        action: EditingAction,
+        keyCode: Int
+    ): Boolean {
+        val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
+        val fullText = extracted?.text?.toString()
+        if (extracted != null && fullText != null && extracted.selectionStart >= 0 && extracted.selectionEnd >= 0) {
+            val offset = extracted.startOffset.coerceAtLeast(0)
+            val docEndBound = offset + fullText.length
+            val rawStart = extracted.selectionStart.coerceIn(offset, docEndBound)
+            val rawEnd = extracted.selectionEnd.coerceIn(offset, docEndBound)
+            val collapsedStart = if (rawStart != rawEnd) {
+                when (action) {
+                    EditingAction.LEFT, EditingAction.UP, EditingAction.HOME -> minOf(rawStart, rawEnd)
+                    else -> maxOf(rawStart, rawEnd)
+                }
+            } else {
+                val localCursor = (rawEnd - offset).coerceIn(0, fullText.length)
+                offset + computeMovedIndex(fullText, localCursor, action)
+            }
+            if (ic.setSelection(collapsedStart, collapsedStart)) {
+                return true
+            }
+        }
+        return sendTapKey(ic, keyCode)
+    }
+
+    private fun computeMovedIndex(text: String, index: Int, action: EditingAction): Int {
+        val len = text.length
+        val pos = index.coerceIn(0, len)
+        return when (action) {
+            EditingAction.LEFT -> {
+                preferredVerticalColumn = -1
+                if (pos <= 0) 0 else prevGraphemeIndex(text, pos)
+            }
+            EditingAction.RIGHT -> {
+                preferredVerticalColumn = -1
+                if (pos >= len) len else nextGraphemeIndex(text, pos)
+            }
+            EditingAction.HOME -> {
+                preferredVerticalColumn = -1
+                findLineStart(text, pos)
+            }
+            EditingAction.END -> {
+                preferredVerticalColumn = -1
+                findLineEnd(text, pos)
+            }
+            EditingAction.UP -> {
+                val curLineStart = findLineStart(text, pos)
+                val targetCol = if (preferredVerticalColumn >= 0) {
+                    preferredVerticalColumn
+                } else {
+                    (pos - curLineStart).also { preferredVerticalColumn = it }
+                }
+                if (curLineStart <= 0) {
+                    0
+                } else {
+                    val prevLineEnd = curLineStart - 1
+                    val prevLineStart = findLineStart(text, prevLineEnd)
+                    val desired = (prevLineStart + targetCol).coerceAtMost(prevLineEnd)
+                    snapToCodePointBoundary(text, desired)
+                }
+            }
+            EditingAction.DOWN -> {
+                val curLineStart = findLineStart(text, pos)
+                val curLineEnd = findLineEnd(text, pos)
+                val targetCol = if (preferredVerticalColumn >= 0) {
+                    preferredVerticalColumn
+                } else {
+                    (pos - curLineStart).also { preferredVerticalColumn = it }
+                }
+                if (curLineEnd >= len) {
+                    len
+                } else {
+                    val nextLineStart = curLineEnd + 1
+                    val nextLineEnd = findLineEnd(text, nextLineStart)
+                    val desired = (nextLineStart + targetCol).coerceAtMost(nextLineEnd)
+                    snapToCodePointBoundary(text, desired)
+                }
+            }
+            else -> pos
+        }
+    }
+
+    private fun findLineStart(text: String, pos: Int): Int {
+        if (pos <= 0) return 0
+        val idx = text.lastIndexOf('\n', pos - 1)
+        return if (idx < 0) 0 else idx + 1
+    }
+
+    private fun findLineEnd(text: String, pos: Int): Int {
+        if (pos >= text.length) return text.length
+        val idx = text.indexOf('\n', pos)
+        return if (idx < 0) text.length else idx
+    }
+
+    private fun snapToCodePointBoundary(text: String, index: Int): Int {
+        val clamped = index.coerceIn(0, text.length)
+        if (clamped > 0 && clamped < text.length &&
+            Character.isLowSurrogate(text[clamped]) &&
+            Character.isHighSurrogate(text[clamped - 1])
+        ) {
+            return clamped - 1
+        }
+        return clamped
+    }
+
+    private fun prevGraphemeIndex(text: String, pos: Int): Int {
+        return runCatching {
+            val windowStart = (pos - 32).coerceAtLeast(0)
+            val slice = text.substring(windowStart, pos)
+            val iterator = BreakIterator.getCharacterInstance()
+            iterator.setText(slice)
+            val end = iterator.last()
+            val prev = iterator.previous()
+            if (prev != BreakIterator.DONE && end > prev) {
+                windowStart + prev
+            } else {
+                val cp = Character.codePointBefore(text, pos)
+                (pos - Character.charCount(cp)).coerceAtLeast(0)
+            }
+        }.getOrElse {
+            val cp = Character.codePointBefore(text, pos)
+            (pos - Character.charCount(cp)).coerceAtLeast(0)
+        }
+    }
+
+    private fun nextGraphemeIndex(text: String, pos: Int): Int {
+        return runCatching {
+            val windowEnd = (pos + 32).coerceAtMost(text.length)
+            val slice = text.substring(pos, windowEnd)
+            val iterator = BreakIterator.getCharacterInstance()
+            iterator.setText(slice)
+            iterator.first()
+            val next = iterator.next()
+            if (next != BreakIterator.DONE && next > 0) {
+                pos + next
+            } else {
+                val cp = Character.codePointAt(text, pos)
+                (pos + Character.charCount(cp)).coerceAtMost(text.length)
+            }
+        }.getOrElse {
+            val cp = Character.codePointAt(text, pos)
+            (pos + Character.charCount(cp)).coerceAtMost(text.length)
         }
     }
 
     private fun sendTapKey(ic: InputConnection, keyCode: Int): Boolean {
-        val down = ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-        val up = ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
+        val now = android.os.SystemClock.uptimeMillis()
+        val down = ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_DOWN,
+                keyCode,
+                0,
+                0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+            )
+        )
+        val up = ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_UP,
+                keyCode,
+                0,
+                0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+            )
+        )
+        return down && up
+    }
+
+    private fun sendShiftedNavigationKey(ic: InputConnection, keyCode: Int): Boolean {
+        val now = android.os.SystemClock.uptimeMillis()
+        val shiftMeta = KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON
+        val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+        ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_DOWN,
+                KeyEvent.KEYCODE_SHIFT_LEFT,
+                0,
+                shiftMeta,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                flags
+            )
+        )
+        val down = ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_DOWN,
+                keyCode,
+                0,
+                shiftMeta,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                flags
+            )
+        )
+        val up = ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_UP,
+                keyCode,
+                0,
+                shiftMeta,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                flags
+            )
+        )
+        ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_UP,
+                KeyEvent.KEYCODE_SHIFT_LEFT,
+                0,
+                0,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                flags
+            )
+        )
         return down && up
     }
 
     private fun sendMetaKey(ic: InputConnection, keyCode: Int, metaState: Int): Boolean {
         val now = android.os.SystemClock.uptimeMillis()
-        val down = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
-        val up = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState))
+        val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+        val down = ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_DOWN,
+                keyCode,
+                0,
+                metaState,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                flags
+            )
+        )
+        val up = ic.sendKeyEvent(
+            KeyEvent(
+                now,
+                now,
+                KeyEvent.ACTION_UP,
+                keyCode,
+                0,
+                metaState,
+                KeyCharacterMap.VIRTUAL_KEYBOARD,
+                0,
+                flags
+            )
+        )
         return down && up
     }
 

@@ -31,15 +31,18 @@ enum class DisplayPanelMode {
     EDITING
 }
 
-enum class SymbolCategory(val title: String) {
-    RECENT("Recent"),
-    GENERAL("General"),
-    BANGLA("বাংলা"),
-    LEKHA("লেখা"),
-    MATH("Math"),
-    GREEK("Greek"),
-    ARROWS("Arrows"),
-    CURRENCY("Currency")
+enum class SymbolCategory(val title: String, val jsonKey: String) {
+    RECENT("Recent", "Recent"),
+    GENERAL("General", "General"),
+    BANGLA("Bangla", "Bangla"),
+    LEKHA("Writing", "Writing"),
+    MATH("Math", "Math"),
+    GREEK("Greek", "Greek"),
+    ARROWS("Arrows", "Arrows"),
+    CURRENCY("Currency", "Currency"),
+    SUPERSCRIPT_SUBSCRIPT("Superscript & Subscript", "Superscript & Subscript"),
+    SHAPES("Shapes", "Shapes"),
+    TECHNICAL("Technical", "Technical")
 }
 
 sealed interface LongPressOption {

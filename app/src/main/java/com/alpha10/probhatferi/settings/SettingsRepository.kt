@@ -98,8 +98,10 @@ class SettingsRepository(private val context: Context) {
         val RECENT_SYMBOLS_LIMIT = intPreferencesKey("recent_symbols_limit")
         val RECENT_SYMBOLS_JSON = stringPreferencesKey("recent_symbols_json")
         val RECENT_EMOJIS_JSON = stringPreferencesKey("recent_emojis_json")
+        val PREFERRED_EMOJI_VARIANTS_JSON = stringPreferencesKey("preferred_emoji_variants_json")
 
         val CLIPBOARD_ENABLED = booleanPreferencesKey("clipboard_enabled")
+        val CLIPBOARD_IN_PASSWORD_FIELDS = booleanPreferencesKey("clipboard_in_password_fields")
         val CLIPBOARD_LIMIT = intPreferencesKey("clipboard_limit")
         val CLIPBOARD_AUTO_DELETE_HOURS = intPreferencesKey("clipboard_auto_delete_hours")
 
@@ -240,11 +242,14 @@ class SettingsRepository(private val context: Context) {
                 } ?: BracketPairMode.LONG_PRESS_ONLY,
                 typeOverEnabled = prefs[Keys.TYPE_OVER_ENABLED] ?: true,
                 backspacePairDelete = prefs[Keys.BACKSPACE_PAIR_DELETE] ?: true,
-                recentSymbolsLimit = (prefs[Keys.RECENT_SYMBOLS_LIMIT] ?: 24).coerceIn(8, 48),
+                recentSymbolsLimit = (prefs[Keys.RECENT_SYMBOLS_LIMIT]
+                    ?: KeyboardSettings.DEFAULT_RECENT_SYMBOLS_LIMIT).coerceIn(8, 48),
                 recentSymbols = decodeRecentSymbols(prefs[Keys.RECENT_SYMBOLS_JSON]),
                 recentEmojis = decodeStringList(prefs[Keys.RECENT_EMOJIS_JSON]),
+                preferredEmojiVariants = decodeStringMap(prefs[Keys.PREFERRED_EMOJI_VARIANTS_JSON]),
 
                 clipboardEnabled = prefs[Keys.CLIPBOARD_ENABLED] ?: true,
+                clipboardInPasswordFieldsEnabled = prefs[Keys.CLIPBOARD_IN_PASSWORD_FIELDS] ?: false,
                 clipboardHistoryLimit = (prefs[Keys.CLIPBOARD_LIMIT] ?: 20).coerceIn(5, 50),
                 clipboardAutoDeleteHours = prefs[Keys.CLIPBOARD_AUTO_DELETE_HOURS]
                     ?: KeyboardSettings.DEFAULT_CLIPBOARD_AUTO_DELETE_HOURS,
@@ -739,18 +744,32 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun recordRecentEmoji(emoji: String) {
+    suspend fun recordRecentEmoji(emoji: String, baseEmoji: String? = null) {
+        if (emoji.isEmpty()) return
         context.probhatSettingsDataStore.edit { prefs ->
             val current = decodeStringList(prefs[Keys.RECENT_EMOJIS_JSON]).toMutableList()
             current.removeAll { it == emoji }
             current.add(0, emoji)
-            prefs[Keys.RECENT_EMOJIS_JSON] = encodeStringList(current.take(24))
+            prefs[Keys.RECENT_EMOJIS_JSON] = encodeStringList(current.take(KeyboardSettings.MAX_RECENT_EMOJIS))
+            if (!baseEmoji.isNullOrEmpty()) {
+                val map = decodeStringMap(prefs[Keys.PREFERRED_EMOJI_VARIANTS_JSON]).toMutableMap()
+                if (emoji == baseEmoji) {
+                    map.remove(baseEmoji)
+                } else {
+                    map[baseEmoji] = emoji
+                }
+                prefs[Keys.PREFERRED_EMOJI_VARIANTS_JSON] = encodeStringMap(map)
+            }
         }
     }
 
     // Clipboard
     suspend fun setClipboardEnabled(enabled: Boolean) {
         context.probhatSettingsDataStore.edit { it[Keys.CLIPBOARD_ENABLED] = enabled }
+    }
+
+    suspend fun setClipboardInPasswordFieldsEnabled(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.CLIPBOARD_IN_PASSWORD_FIELDS] = enabled }
     }
 
     suspend fun setClipboardHistoryLimit(limit: Int) {
@@ -788,6 +807,7 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.SHOW_KEY_SHADOW)
             prefs.remove(Keys.SHOW_SECONDARY_LABELS)
             prefs.remove(Keys.CLIPBOARD_ENABLED)
+            prefs.remove(Keys.CLIPBOARD_IN_PASSWORD_FIELDS)
             prefs.remove(Keys.VOICE_TYPING_ENABLED)
             prefs.remove(Keys.VOICE_LANGUAGE_MODE)
             prefs.remove(Keys.BENGALI_VOICE_LOCALE)
@@ -877,5 +897,28 @@ class SettingsRepository(private val context: Context) {
         val arr = JSONArray()
         items.forEach { arr.put(it) }
         return arr.toString()
+    }
+
+    private fun decodeStringMap(raw: String?): Map<String, String> {
+        if (raw.isNullOrBlank()) return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            buildMap {
+                val keys = obj.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    val value = obj.optString(key)
+                    if (key.isNotEmpty() && value.isNotEmpty()) {
+                        put(key, value)
+                    }
+                }
+            }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun encodeStringMap(map: Map<String, String>): String {
+        val obj = JSONObject()
+        map.forEach { (k, v) -> obj.put(k, v) }
+        return obj.toString()
     }
 }

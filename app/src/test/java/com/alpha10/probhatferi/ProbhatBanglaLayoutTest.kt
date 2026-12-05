@@ -233,9 +233,11 @@ class ProbhatBanglaLayoutTest {
         val defaults = KeyboardSettings()
         assertFalse(defaults.keypressSoundEnabled)
         assertFalse(defaults.hapticFeedbackEnabled)
+        assertFalse(defaults.clipboardInPasswordFieldsEnabled)
         assertTrue(defaults.smartSpaceEnabled)
         assertTrue(defaults.smartSpaceClearEnabled)
         assertEquals(1, defaults.clipboardAutoDeleteHours)
+        assertEquals(30, defaults.recentSymbolsLimit)
     }
 
     @Test

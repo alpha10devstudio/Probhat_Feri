@@ -244,6 +244,9 @@
     <string name="section_clipboard">Clipboard</string>
     <string name="section_clipboard_sub">কপি করা লেখা সংরক্ষণ ও ব্যবস্থাপনা।</string>
     <string name="setting_clipboard_enabled">Clipboard History Recording</string>
+    <string name="setting_clipboard_in_password">পাসওয়ার্ড ঘরে ক্লিপবোর্ড</string>
+    <string name="setting_clipboard_in_password_desc">চালু করলে পাসওয়ার্ড লেখার ঘরেও ক্লিপবোর্ড দেখা যাবে এবং কপি করা লেখা পেস্ট করা যাবে।</string>
+    <string name="setting_clipboard_in_password_warning">কপি করা পাসওয়ার্ড ক্লিপবোর্ডে জমা থাকতে পারে। শুধু নিজের ডিভাইসে নিরাপদ মনে হলে চালু রাখুন।</string>
     <string name="setting_clip_limit">Clipboard History Limit: %1$d Items</string>
     <string name="setting_clip_autodelete">Auto Clear Duration</string>
     <string name="clip_autodelete_never">Never</string>

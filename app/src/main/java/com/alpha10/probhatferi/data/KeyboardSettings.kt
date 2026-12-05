@@ -68,12 +68,14 @@ data class KeyboardSettings(
     val bracketPairMode: BracketPairMode = BracketPairMode.LONG_PRESS_ONLY,
     val typeOverEnabled: Boolean = true,
     val backspacePairDelete: Boolean = true,
-    val recentSymbolsLimit: Int = 24,
+    val recentSymbolsLimit: Int = DEFAULT_RECENT_SYMBOLS_LIMIT,
     val recentSymbols: List<ExtraSymbolItem> = emptyList(),
     val recentEmojis: List<String> = emptyList(),
+    val preferredEmojiVariants: Map<String, String> = emptyMap(),
 
     // Clipboard
     val clipboardEnabled: Boolean = true,
+    val clipboardInPasswordFieldsEnabled: Boolean = false,
     val clipboardHistoryLimit: Int = 20,
     val clipboardAutoDeleteHours: Int = DEFAULT_CLIPBOARD_AUTO_DELETE_HOURS,
 
@@ -82,6 +84,8 @@ data class KeyboardSettings(
 ) {
     companion object {
         const val DEFAULT_CLIPBOARD_AUTO_DELETE_HOURS = 1
+        const val DEFAULT_RECENT_SYMBOLS_LIMIT = 30
+        const val MAX_RECENT_EMOJIS = 36
         const val DEFAULT_LONG_PRESS_DELAY_MS = 380
         const val MIN_LONG_PRESS_DELAY_MS = 150
         const val MAX_LONG_PRESS_DELAY_MS = 1000

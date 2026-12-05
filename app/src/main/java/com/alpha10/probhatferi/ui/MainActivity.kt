@@ -1277,6 +1277,11 @@ class MainActivity : AppCompatActivity() {
         m.switchClipboardEnabled.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setClipboardEnabled(checked) }
         }
+        m.switchClipboardInPassword.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setClipboardInPasswordFieldsEnabled(checked) }
+            }
+        }
         m.sliderClipLimit.addOnChangeListener { _, value, fromUser ->
             val v = value.roundToInt()
             m.tvClipLimit.text = getString(R.string.setting_clip_limit, v)
@@ -1718,6 +1723,7 @@ class MainActivity : AppCompatActivity() {
 
                     bindEnabledBadge(m.tvMoreClipboardBadge, s.clipboardEnabled)
                     m.switchClipboardEnabled.isChecked = s.clipboardEnabled
+                    m.switchClipboardInPassword.isChecked = s.clipboardInPasswordFieldsEnabled
                     m.sliderClipLimit.value = s.clipboardHistoryLimit.toFloat()
                     m.tvClipLimit.text = getString(R.string.setting_clip_limit, s.clipboardHistoryLimit)
                     when (s.clipboardAutoDeleteHours) {
