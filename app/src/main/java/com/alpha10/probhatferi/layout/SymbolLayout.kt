@@ -7,7 +7,6 @@ import com.alpha10.probhatferi.data.ExtraSymbolGroup
 import com.alpha10.probhatferi.data.ExtraSymbolItem
 import com.alpha10.probhatferi.data.LongPressOption
 import com.alpha10.probhatferi.data.SymbolCategory
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -170,11 +169,11 @@ object SymbolLayout {
         )
     )
 
-    private val bgExecutor = Executors.newSingleThreadExecutor()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val bgExecutor by lazy { Executors.newSingleThreadExecutor() }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val jsonLock = Any()
     @Volatile
-    private var rootJsonObject: JSONObject? = null
+    private var rootCategoriesMap: Map<String, List<String>>? = null
     private val categoryCache = ConcurrentHashMap<SymbolCategory, List<ExtraSymbolItem>>()
 
     fun isCategoryCached(category: SymbolCategory): Boolean {
@@ -211,37 +210,49 @@ object SymbolLayout {
         }
     }
 
-    private fun ensureRootJsonLoaded(context: Context): JSONObject? {
-        rootJsonObject?.let { return it }
+    private fun ensureRootJsonLoaded(context: Context): Map<String, List<String>>? {
+        rootCategoriesMap?.let { return it }
         synchronized(jsonLock) {
-            rootJsonObject?.let { return it }
-            val obj = runCatching {
+            rootCategoriesMap?.let { return it }
+            val map = runCatching {
                 val text = context.assets.open(ASSET_FILE).bufferedReader(Charsets.UTF_8).use {
                     it.readText()
                 }
-                JSONObject(text)
+                parseAllCategoriesFromJson(text)
             }.getOrNull()
-            rootJsonObject = obj
-            return obj
+            rootCategoriesMap = map
+            return map
         }
     }
 
     fun parseCategoryFromJson(jsonText: String, jsonKey: String): List<ExtraSymbolItem> {
-        val root = runCatching { JSONObject(jsonText) }.getOrNull() ?: return emptyList()
-        return extractCategory(root, jsonKey)
+        val parsed = parseAllCategoriesFromJson(jsonText) ?: return emptyList()
+        return extractCategory(parsed, jsonKey)
     }
 
-    private fun extractCategory(root: JSONObject?, jsonKey: String): List<ExtraSymbolItem> {
-        if (root == null) return emptyList()
-        val arr = root.optJSONArray(jsonKey) ?: return emptyList()
-        return buildList(arr.length()) {
-            for (i in 0 until arr.length()) {
-                val symbol = arr.optString(i)
-                if (symbol.isNotEmpty()) {
-                    add(ExtraSymbolItem(label = symbol, output = symbol))
+    private fun parseAllCategoriesFromJson(jsonText: String): Map<String, List<String>>? {
+        val obj = runCatching { JsonMiniParser.parseObject(jsonText) }.getOrNull() ?: return null
+        val result = HashMap<String, List<String>>(obj.size)
+        for ((key, value) in obj) {
+            val rawList = value as? List<*> ?: continue
+            val symbols = ArrayList<String>(rawList.size)
+            for (elem in rawList) {
+                val sym = elem as? String
+                if (!sym.isNullOrEmpty()) {
+                    symbols.add(sym)
                 }
             }
+            result[key] = symbols
         }
+        return result
+    }
+
+    private fun extractCategory(
+        root: Map<String, List<String>>?,
+        jsonKey: String
+    ): List<ExtraSymbolItem> {
+        val symbols = root?.get(jsonKey) ?: return emptyList()
+        return symbols.map { ExtraSymbolItem(label = it, output = it) }
     }
 
     val EXTRA_SYMBOL_GROUPS: List<ExtraSymbolGroup> = listOf(

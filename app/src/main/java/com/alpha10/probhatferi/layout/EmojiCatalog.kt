@@ -5,8 +5,6 @@ import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
 import androidx.core.graphics.PaintCompat
-import org.json.JSONArray
-import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -45,13 +43,13 @@ object EmojiCatalog {
 
     private const val ASSET_FILE = "emoji_data.json"
 
-    private val bgExecutor = Executors.newSingleThreadExecutor()
-    private val mainHandler = Handler(Looper.getMainLooper())
+    private val bgExecutor by lazy { Executors.newSingleThreadExecutor() }
+    private val mainHandler by lazy { Handler(Looper.getMainLooper()) }
     private val glyphPaint = ThreadLocal.withInitial { Paint() }
 
     private val rawGroupsLock = Any()
     @Volatile
-    private var rawGroupsByName: Map<String, JSONArray>? = null
+    private var rawGroupsByName: Map<String, List<Any?>>? = null
 
     private val filteredCache = ConcurrentHashMap<String, List<EmojiEntry>>()
     private val variantLookup = ConcurrentHashMap<String, EmojiEntry>()
@@ -119,7 +117,7 @@ object EmojiCatalog {
         }
     }
 
-    private fun ensureRawGroupsLoaded(context: Context): Map<String, JSONArray> {
+    private fun ensureRawGroupsLoaded(context: Context): Map<String, List<Any?>> {
         rawGroupsByName?.let { return it }
         synchronized(rawGroupsLock) {
             rawGroupsByName?.let { return it }
@@ -144,47 +142,44 @@ object EmojiCatalog {
         return parseGroupArray(arr, isSupported)
     }
 
-    private fun indexRawGroups(jsonText: String): Map<String, JSONArray> {
-        val root = JSONObject(jsonText)
-        val groups = root.optJSONArray("groups") ?: return emptyMap()
-        val map = HashMap<String, JSONArray>(groups.length())
-        for (i in 0 until groups.length()) {
-            val groupObj = groups.optJSONObject(i) ?: continue
-            val name = groupObj.optString("name")
-            val emojis = groupObj.optJSONArray("emojis")
-            if (name.isNotEmpty() && emojis != null) {
-                map[name] = emojis
+    private fun indexRawGroups(jsonText: String): Map<String, List<Any?>> {
+        val root = runCatching { JsonMiniParser.parseObject(jsonText) }.getOrNull() ?: return emptyMap()
+        val groups = root["groups"] as? List<*> ?: return emptyMap()
+        val map = HashMap<String, List<Any?>>(groups.size)
+        for (item in groups) {
+            val groupObj = item as? Map<*, *> ?: continue
+            val name = groupObj["name"] as? String ?: continue
+            val emojis = groupObj["emojis"] as? List<*> ?: continue
+            if (name.isNotEmpty()) {
+                @Suppress("UNCHECKED_CAST")
+                map[name] = emojis as List<Any?>
             }
         }
         return map
     }
 
     private fun parseGroupArray(
-        emojisArray: JSONArray,
+        emojisList: List<Any?>,
         isSupported: (String) -> Boolean
     ): List<EmojiEntry> {
-        val result = ArrayList<EmojiEntry>(emojisArray.length())
-        for (i in 0 until emojisArray.length()) {
-            val tuple = emojisArray.optJSONArray(i) ?: continue
-            if (tuple.length() == 0) continue
-            val base = tuple.optString(0)
+        val result = ArrayList<EmojiEntry>(emojisList.size)
+        for (item in emojisList) {
+            val tuple = item as? List<*> ?: continue
+            if (tuple.isEmpty()) continue
+            val base = tuple[0] as? String ?: continue
             if (base.isEmpty() || !isSupported(base)) continue
 
-            val name = if (tuple.length() > 1) tuple.optString(1) else ""
-            val version = if (tuple.length() > 2) tuple.optDouble(2, 0.0) else 0.0
-            val variants = if (tuple.length() > 3) {
-                val varArray = tuple.optJSONArray(3)
-                if (varArray != null && varArray.length() > 0) {
-                    buildList(varArray.length()) {
-                        for (vIdx in 0 until varArray.length()) {
-                            val variant = varArray.optString(vIdx)
-                            if (variant.isNotEmpty() && isSupported(variant)) {
-                                add(variant)
-                            }
+            val name = (tuple.getOrNull(1) as? String).orEmpty()
+            val version = (tuple.getOrNull(2) as? Number)?.toDouble() ?: 0.0
+            val varList = tuple.getOrNull(3) as? List<*>
+            val variants = if (!varList.isNullOrEmpty()) {
+                buildList(varList.size) {
+                    for (v in varList) {
+                        val variant = v as? String ?: continue
+                        if (variant.isNotEmpty() && isSupported(variant)) {
+                            add(variant)
                         }
                     }
-                } else {
-                    emptyList()
                 }
             } else {
                 emptyList()

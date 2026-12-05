@@ -85,8 +85,11 @@ class SymbolLayoutTest {
 
     @Test
     fun jsonParsersExtractExactSymbolsAndEmojiVariants() {
-        val sampleSymbolsJson = """{"General":["@","#"],"Math":["∑","∫"]}"""
-        assertEquals(listOf("@", "#"), SymbolLayout.parseCategoryFromJson(sampleSymbolsJson, "General").map { it.output })
+        val sampleSymbolsJson = """{"General":["@","#","\"","\\"],"Math":["∑","∫"]}"""
+        assertEquals(
+            listOf("@", "#", "\"", "\\"),
+            SymbolLayout.parseCategoryFromJson(sampleSymbolsJson, "General").map { it.output }
+        )
         assertEquals(listOf("∑", "∫"), SymbolLayout.parseCategoryFromJson(sampleSymbolsJson, "Math").map { it.output })
 
         val sampleEmojiJson = """{"unicode":"18.0","groups":[{"name":"People & Body","emojis":[["👋","waving hand",0.6,["👋🏻","👋🏼"]]]}]}"""
