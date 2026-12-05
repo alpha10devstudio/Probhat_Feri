@@ -888,7 +888,7 @@ class MainActivity : AppCompatActivity() {
             ThemeDialogs.showConfirmation(
                 context = this,
                 title = "Delete $count Custom Themes",
-                message = "নির্বাচিত $countটি Custom Theme স্থায়ীভাবে মুছে ফেলা হবে?",
+                message = "নির্বাচিত ${count}টি Custom Theme স্থায়ীভাবে মুছে ফেলা হবে?",
                 positiveText = "Delete All ($count)",
                 isDestructive = true
             ) {
