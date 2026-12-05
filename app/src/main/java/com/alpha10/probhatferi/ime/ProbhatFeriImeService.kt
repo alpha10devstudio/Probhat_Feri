@@ -128,6 +128,9 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         super.onStartInputView(info, restarting)
         editorProfile = inputHelper.inspectEditor(info)
         val kbView = binding?.probhatKeyboardView ?: return
+        if (!restarting) {
+            kbView.resetToMainPanel(forceRender = false)
+        }
         kbView.updateSettings(currentSettings, isSystemDarkMode())
         kbView.setSensitiveField(editorProfile.isPassword)
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
@@ -143,13 +146,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         super.onFinishInput()
         inputHelper.resetSessionState()
         stopVoiceSession(clearStatus = true)
-        binding?.probhatKeyboardView?.dismissPopups()
+        binding?.probhatKeyboardView?.resetToMainPanel(forceRender = false)
     }
 
     override fun onWindowHidden() {
         super.onWindowHidden()
         stopVoiceSession(clearStatus = true)
-        binding?.probhatKeyboardView?.dismissPopups()
+        binding?.probhatKeyboardView?.resetToMainPanel(forceRender = false)
     }
 
     override fun onUpdateSelection(
@@ -307,7 +310,6 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onThemeToggleRequested(newMode: KeyboardThemeMode) {
         serviceScope.launch {
-            settingsRepository.setActiveThemeId(ThemePresetCatalog.DEFAULT_PRESET_ID)
             settingsRepository.setThemeMode(newMode)
         }
     }
@@ -360,14 +362,15 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         refreshSuggestions()
     }
 
-    override fun onEditingAction(action: EditingAction) {
+    override fun onEditingAction(action: EditingAction, selectMode: Boolean) {
         val fallbackPaste = if (editorProfile.isPassword) null else latestClipboardItems.firstOrNull()?.text
         inputHelper.performEditingAction(
             ic = currentInputConnection,
             action = action,
             pasteFallbackText = fallbackPaste,
             settings = currentSettings,
-            profile = editorProfile
+            profile = editorProfile,
+            selectMode = selectMode
         )
         if ((action == EditingAction.COPY || action == EditingAction.CUT) && !editorProfile.isPassword) {
             captureClipboardChange()

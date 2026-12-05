@@ -561,6 +561,11 @@ class SettingsRepository(private val context: Context) {
                 existing.add(0, savedTheme)
                 prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(existing)
                 prefs[Keys.ACTIVE_THEME_ID] = savedTheme.id
+                prefs[Keys.THEME_MODE] = if (savedTheme.isDarkTone()) {
+                    KeyboardThemeMode.DARK.name
+                } else {
+                    KeyboardThemeMode.LIGHT.name
+                }
                 result = ThemeSaveResult.Success(savedTheme)
             } else {
                 val idx = existing.indexOfFirst { it.id == editingThemeId }
@@ -583,6 +588,11 @@ class SettingsRepository(private val context: Context) {
                 existing[idx] = updatedTheme
                 prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(existing)
                 prefs[Keys.ACTIVE_THEME_ID] = updatedTheme.id
+                prefs[Keys.THEME_MODE] = if (updatedTheme.isDarkTone()) {
+                    KeyboardThemeMode.DARK.name
+                } else {
+                    KeyboardThemeMode.LIGHT.name
+                }
                 val refs = existing.mapNotNull { it.imagePath }.toSet()
                 if (oldTheme.imagePath != updatedTheme.imagePath) {
                     ThemeImageStorage.deleteImageIfUnreferenced(oldTheme.imagePath, refs)

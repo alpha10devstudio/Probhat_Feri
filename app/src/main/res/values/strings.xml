@@ -191,10 +191,24 @@
     <string name="btn_remove_image">Remove Image</string>
 
     <string name="customize_colors_title">Customize Colors</string>
+    <string name="color_group_kb_context">Keyboard &amp; Context Bar</string>
+    <string name="color_group_toolbar">Toolbar &amp; Active Tool</string>
+    <string name="color_group_keys">Keys &amp; Hints</string>
+    <string name="color_group_special_enter">Special &amp; Enter Keys</string>
     <string name="color_kb_bg">Keyboard Background</string>
+    <string name="color_context_bg">Context / Suggestion Background</string>
+    <string name="color_context_text">Context / Suggestion Text &amp; Icon</string>
+    <string name="color_toolbar_bg">Toolbar Container Background</string>
+    <string name="color_toolbar_icon">Toolbar Icon Color</string>
+    <string name="color_toolbar_active_bg">Active Tool Highlight Color</string>
+    <string name="color_toolbar_active_icon">Active Tool Icon Color</string>
     <string name="color_key_bg">Key Background</string>
     <string name="color_key_text">Key Text Color</string>
-    <string name="color_special_key">Special Key Color</string>
+    <string name="color_muted_text">Secondary Hint &amp; Spacebar Text</string>
+    <string name="color_special_key">Special Key Background</string>
+    <string name="color_special_key_text">Special Key Text &amp; Icon</string>
+    <string name="color_enter_bg">Enter Key Background</string>
+    <string name="color_enter_icon">Enter Key Icon Color</string>
     <string name="color_key_border">Key Border Color</string>
 
     <string name="bg_controls_title">Background Controls</string>

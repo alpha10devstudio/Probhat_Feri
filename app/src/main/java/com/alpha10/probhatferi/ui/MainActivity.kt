@@ -587,19 +587,16 @@ class MainActivity : AppCompatActivity() {
 
         a.cardModeDark.setOnClickListener {
             lifecycleScope.launch {
-                settingsRepository.setActiveThemeId(ThemePresetCatalog.DEFAULT_PRESET_ID)
                 settingsRepository.setThemeMode(KeyboardThemeMode.DARK)
             }
         }
         a.cardModeLight.setOnClickListener {
             lifecycleScope.launch {
-                settingsRepository.setActiveThemeId(ThemePresetCatalog.DEFAULT_PRESET_ID)
                 settingsRepository.setThemeMode(KeyboardThemeMode.LIGHT)
             }
         }
         a.cardModeSystem.setOnClickListener {
             lifecycleScope.launch {
-                settingsRepository.setActiveThemeId(ThemePresetCatalog.DEFAULT_PRESET_ID)
                 settingsRepository.setThemeMode(KeyboardThemeMode.SYSTEM)
             }
         }
@@ -784,30 +781,63 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        th.rowColorKbBg.setOnClickListener {
-            ThemeDialogs.showColorPicker(this, getString(R.string.color_kb_bg), latestSettings.builderTheme.kbBgHex) { hex ->
-                lifecycleScope.launch { settingsRepository.updateBuilderTheme { it.copy(kbBgHex = hex) } }
+        fun bindColorPicker(
+            row: View,
+            titleRes: Int,
+            currentHex: () -> String,
+            updater: (com.alpha10.probhatferi.data.CustomThemeConfig, String) -> com.alpha10.probhatferi.data.CustomThemeConfig
+        ) {
+            row.setOnClickListener {
+                ThemeDialogs.showColorPicker(this, getString(titleRes), currentHex()) { hex ->
+                    lifecycleScope.launch { settingsRepository.updateBuilderTheme { updater(it, hex) } }
+                }
             }
         }
-        th.rowColorKeyBg.setOnClickListener {
-            ThemeDialogs.showColorPicker(this, getString(R.string.color_key_bg), latestSettings.builderTheme.keyBgHex) { hex ->
-                lifecycleScope.launch { settingsRepository.updateBuilderTheme { it.copy(keyBgHex = hex) } }
-            }
+
+        bindColorPicker(th.rowColorKbBg, R.string.color_kb_bg, { latestSettings.builderTheme.kbBgHex }) { cfg, hex ->
+            cfg.copy(kbBgHex = hex)
         }
-        th.rowColorKeyText.setOnClickListener {
-            ThemeDialogs.showColorPicker(this, getString(R.string.color_key_text), latestSettings.builderTheme.keyTextHex) { hex ->
-                lifecycleScope.launch { settingsRepository.updateBuilderTheme { it.copy(keyTextHex = hex) } }
-            }
+        bindColorPicker(th.rowColorContextBg, R.string.color_context_bg, { latestSettings.builderTheme.resolvedContextBgHex() }) { cfg, hex ->
+            cfg.copy(contextBgHex = hex)
         }
-        th.rowColorSpecialKey.setOnClickListener {
-            ThemeDialogs.showColorPicker(this, getString(R.string.color_special_key), latestSettings.builderTheme.specialKeyHex) { hex ->
-                lifecycleScope.launch { settingsRepository.updateBuilderTheme { it.copy(specialKeyHex = hex) } }
-            }
+        bindColorPicker(th.rowColorContextText, R.string.color_context_text, { latestSettings.builderTheme.resolvedContextTextHex() }) { cfg, hex ->
+            cfg.copy(contextTextHex = hex)
         }
-        th.rowColorBorder.setOnClickListener {
-            ThemeDialogs.showColorPicker(this, getString(R.string.color_key_border), latestSettings.builderTheme.borderHex) { hex ->
-                lifecycleScope.launch { settingsRepository.updateBuilderTheme { it.copy(borderHex = hex) } }
-            }
+        bindColorPicker(th.rowColorToolbarBg, R.string.color_toolbar_bg, { latestSettings.builderTheme.resolvedToolbarBgHex() }) { cfg, hex ->
+            cfg.copy(toolbarBgHex = hex)
+        }
+        bindColorPicker(th.rowColorToolbarIcon, R.string.color_toolbar_icon, { latestSettings.builderTheme.resolvedToolbarIconHex() }) { cfg, hex ->
+            cfg.copy(toolbarIconHex = hex)
+        }
+        bindColorPicker(th.rowColorToolbarActiveBg, R.string.color_toolbar_active_bg, { latestSettings.builderTheme.resolvedToolbarActiveBgHex() }) { cfg, hex ->
+            cfg.copy(toolbarActiveBgHex = hex)
+        }
+        bindColorPicker(th.rowColorToolbarActiveIcon, R.string.color_toolbar_active_icon, { latestSettings.builderTheme.resolvedToolbarActiveIconHex() }) { cfg, hex ->
+            cfg.copy(toolbarActiveIconHex = hex)
+        }
+        bindColorPicker(th.rowColorKeyBg, R.string.color_key_bg, { latestSettings.builderTheme.keyBgHex }) { cfg, hex ->
+            cfg.copy(keyBgHex = hex)
+        }
+        bindColorPicker(th.rowColorKeyText, R.string.color_key_text, { latestSettings.builderTheme.keyTextHex }) { cfg, hex ->
+            cfg.copy(keyTextHex = hex)
+        }
+        bindColorPicker(th.rowColorMutedText, R.string.color_muted_text, { latestSettings.builderTheme.mutedHex }) { cfg, hex ->
+            cfg.copy(mutedHex = hex)
+        }
+        bindColorPicker(th.rowColorBorder, R.string.color_key_border, { latestSettings.builderTheme.borderHex }) { cfg, hex ->
+            cfg.copy(borderHex = hex)
+        }
+        bindColorPicker(th.rowColorSpecialKey, R.string.color_special_key, { latestSettings.builderTheme.specialKeyHex }) { cfg, hex ->
+            cfg.copy(specialKeyHex = hex)
+        }
+        bindColorPicker(th.rowColorSpecialKeyText, R.string.color_special_key_text, { latestSettings.builderTheme.resolvedSpecialKeyTextHex() }) { cfg, hex ->
+            cfg.copy(specialKeyTextHex = hex)
+        }
+        bindColorPicker(th.rowColorEnterBg, R.string.color_enter_bg, { latestSettings.builderTheme.enterBgHex }) { cfg, hex ->
+            cfg.copy(enterBgHex = hex)
+        }
+        bindColorPicker(th.rowColorEnterIcon, R.string.color_enter_icon, { latestSettings.builderTheme.resolvedEnterIconHex() }) { cfg, hex ->
+            cfg.copy(enterIconHex = hex)
         }
 
         th.sliderThemeBrightness.addOnChangeListener { _, value, fromUser ->
@@ -946,7 +976,12 @@ class MainActivity : AppCompatActivity() {
                     strokeColor = if (isActive) activeBlue else strokeDefault
                     strokeWidth = if (isActive) dp(2) else dp(1)
                     setOnClickListener {
-                        lifecycleScope.launch { settingsRepository.setActiveThemeId(preset.id) }
+                        lifecycleScope.launch {
+                            settingsRepository.setActiveThemeId(preset.id)
+                            settingsRepository.setThemeMode(
+                                if (preset.isDarkTone()) KeyboardThemeMode.DARK else KeyboardThemeMode.LIGHT
+                            )
+                        }
                     }
                 }
                 val inner = LinearLayout(this).apply {
@@ -1126,7 +1161,12 @@ class MainActivity : AppCompatActivity() {
                 }
 
                 actionChip(if (isActive) "Applied" else "Apply", activeBlue) {
-                    lifecycleScope.launch { settingsRepository.setActiveThemeId(theme.id) }
+                    lifecycleScope.launch {
+                        settingsRepository.setActiveThemeId(theme.id)
+                        settingsRepository.setThemeMode(
+                            if (theme.isDarkTone()) KeyboardThemeMode.DARK else KeyboardThemeMode.LIGHT
+                        )
+                    }
                 }
                 actionChip("Edit", activeBlue) {
                     editingCustomThemeId = theme.id
@@ -1478,14 +1518,15 @@ class MainActivity : AppCompatActivity() {
                     val h = binding.pageHome
                     val themeName = ThemePresetCatalog.resolveDisplayName(s.activeThemeId, s.savedCustomThemes)
                     h.tvHomeActiveTheme.text = getString(R.string.home_active_theme, themeName)
+                    val modeLabel = when (s.themeMode) {
+                        KeyboardThemeMode.DARK -> "Dark"
+                        KeyboardThemeMode.LIGHT -> "Light"
+                        KeyboardThemeMode.SYSTEM -> "System"
+                    }
                     h.tvHomeCfgAppearanceValue.text = if (s.activeThemeId == ThemePresetCatalog.DEFAULT_PRESET_ID) {
-                        when (s.themeMode) {
-                            KeyboardThemeMode.DARK -> "Dark"
-                            KeyboardThemeMode.LIGHT -> "Light"
-                            KeyboardThemeMode.SYSTEM -> "System"
-                        }
+                        modeLabel
                     } else {
-                        themeName
+                        "$themeName · $modeLabel"
                     }
                     h.tvHomeCfgLanguageValue.text = when (s.availableLanguageOrder) {
                         LanguageOrder.BENGALI_FIRST -> "বাংলা + English"
@@ -1629,10 +1670,20 @@ class MainActivity : AppCompatActivity() {
                         "ব্যাকগ্রাউন্ড ছবি নির্বাচিত হয়েছে — নিচের স্লাইডার দিয়ে adjust করুন"
                     }
                     updateSwatchView(th.swatchKbBg, builder.kbBgHex)
+                    updateSwatchView(th.swatchContextBg, builder.resolvedContextBgHex())
+                    updateSwatchView(th.swatchContextText, builder.resolvedContextTextHex())
+                    updateSwatchView(th.swatchToolbarBg, builder.resolvedToolbarBgHex())
+                    updateSwatchView(th.swatchToolbarIcon, builder.resolvedToolbarIconHex())
+                    updateSwatchView(th.swatchToolbarActiveBg, builder.resolvedToolbarActiveBgHex())
+                    updateSwatchView(th.swatchToolbarActiveIcon, builder.resolvedToolbarActiveIconHex())
                     updateSwatchView(th.swatchKeyBg, builder.keyBgHex)
                     updateSwatchView(th.swatchKeyText, builder.keyTextHex)
-                    updateSwatchView(th.swatchSpecialKey, builder.specialKeyHex)
+                    updateSwatchView(th.swatchMutedText, builder.mutedHex)
                     updateSwatchView(th.swatchKeyBorder, builder.borderHex)
+                    updateSwatchView(th.swatchSpecialKey, builder.specialKeyHex)
+                    updateSwatchView(th.swatchSpecialKeyText, builder.resolvedSpecialKeyTextHex())
+                    updateSwatchView(th.swatchEnterBg, builder.enterBgHex)
+                    updateSwatchView(th.swatchEnterIcon, builder.resolvedEnterIconHex())
 
                     th.sliderThemeBrightness.value = ((builder.imageBrightness / 5) * 5).coerceIn(10, 150).toFloat()
                     th.tvThemeBrightness.text = getString(R.string.ctrl_img_brightness, builder.imageBrightness)

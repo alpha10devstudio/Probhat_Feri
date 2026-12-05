@@ -543,12 +543,14 @@ class InputConnectionHelper {
         action: EditingAction,
         pasteFallbackText: String? = null,
         settings: KeyboardSettings = KeyboardSettings(),
-        profile: EditorProfile = EditorProfile()
+        profile: EditorProfile = EditorProfile(),
+        selectMode: Boolean = false
     ): Boolean {
         if (ic == null) return false
         suppressSmartSpaceAfterBackspace = false
         return runCatching {
             when (action) {
+                EditingAction.SELECT -> true
                 EditingAction.SELECT_ALL -> ic.performContextMenuAction(android.R.id.selectAll)
                 EditingAction.CUT -> ic.performContextMenuAction(android.R.id.cut)
                 EditingAction.COPY -> ic.performContextMenuAction(android.R.id.copy)
@@ -566,14 +568,22 @@ class InputConnectionHelper {
                     KeyEvent.KEYCODE_Z,
                     KeyEvent.META_CTRL_ON or KeyEvent.META_SHIFT_ON
                 )
-                EditingAction.LEFT -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_LEFT)
-                EditingAction.RIGHT -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_RIGHT)
-                EditingAction.UP -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_UP)
-                EditingAction.DOWN -> sendTapKey(ic, KeyEvent.KEYCODE_DPAD_DOWN)
-                EditingAction.HOME -> sendTapKey(ic, KeyEvent.KEYCODE_MOVE_HOME)
-                EditingAction.END -> sendTapKey(ic, KeyEvent.KEYCODE_MOVE_END)
+                EditingAction.LEFT -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_LEFT, selectMode)
+                EditingAction.RIGHT -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_RIGHT, selectMode)
+                EditingAction.UP -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_UP, selectMode)
+                EditingAction.DOWN -> moveOrSelect(ic, KeyEvent.KEYCODE_DPAD_DOWN, selectMode)
+                EditingAction.HOME -> moveOrSelect(ic, KeyEvent.KEYCODE_MOVE_HOME, selectMode)
+                EditingAction.END -> moveOrSelect(ic, KeyEvent.KEYCODE_MOVE_END, selectMode)
             }
         }.getOrDefault(false)
+    }
+
+    private fun moveOrSelect(ic: InputConnection, keyCode: Int, selectMode: Boolean): Boolean {
+        return if (selectMode) {
+            sendMetaKey(ic, keyCode, KeyEvent.META_SHIFT_ON or KeyEvent.META_SHIFT_LEFT_ON)
+        } else {
+            sendTapKey(ic, keyCode)
+        }
     }
 
     private fun sendTapKey(ic: InputConnection, keyCode: Int): Boolean {
@@ -583,7 +593,7 @@ class InputConnectionHelper {
     }
 
     private fun sendMetaKey(ic: InputConnection, keyCode: Int, metaState: Int): Boolean {
-        val now = System.currentTimeMillis()
+        val now = android.os.SystemClock.uptimeMillis()
         val down = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0, metaState))
         val up = ic.sendKeyEvent(KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0, metaState))
         return down && up

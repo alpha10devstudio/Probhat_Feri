@@ -300,16 +300,26 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="16dp"
-                    android:layout_marginBottom="6dp"
+                    android:layout_marginBottom="4dp"
                     android:text="@string/customize_colors_title"
                     android:textColor="@color/app_text_primary"
                     android:textSize="15sp"
                     android:textStyle="bold" />
 
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="6dp"
+                    android:layout_marginBottom="2dp"
+                    android:text="@string/color_group_kb_context"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
                 <LinearLayout
                     android:id="@+id/rowColorKbBg"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="42dp"
                     android:background="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
@@ -320,7 +330,7 @@
                         android:layout_weight="1"
                         android:text="@string/color_kb_bg"
                         android:textColor="@color/app_text_primary"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
                     <View
                         android:id="@+id/swatchKbBg"
@@ -329,9 +339,161 @@
                 </LinearLayout>
 
                 <LinearLayout
+                    android:id="@+id/rowColorContextBg"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_context_bg"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchContextBg"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowColorContextText"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_context_text"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchContextText"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="2dp"
+                    android:text="@string/color_group_toolbar"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/rowColorToolbarBg"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_toolbar_bg"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchToolbarBg"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowColorToolbarIcon"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_toolbar_icon"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchToolbarIcon"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowColorToolbarActiveBg"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_toolbar_active_bg"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchToolbarActiveBg"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowColorToolbarActiveIcon"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_toolbar_active_icon"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchToolbarActiveIcon"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="2dp"
+                    android:text="@string/color_group_keys"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
                     android:id="@+id/rowColorKeyBg"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="42dp"
                     android:background="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
@@ -342,7 +504,7 @@
                         android:layout_weight="1"
                         android:text="@string/color_key_bg"
                         android:textColor="@color/app_text_primary"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
                     <View
                         android:id="@+id/swatchKeyBg"
@@ -353,7 +515,7 @@
                 <LinearLayout
                     android:id="@+id/rowColorKeyText"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="42dp"
                     android:background="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
@@ -364,7 +526,7 @@
                         android:layout_weight="1"
                         android:text="@string/color_key_text"
                         android:textColor="@color/app_text_primary"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
                     <View
                         android:id="@+id/swatchKeyText"
@@ -373,9 +535,9 @@
                 </LinearLayout>
 
                 <LinearLayout
-                    android:id="@+id/rowColorSpecialKey"
+                    android:id="@+id/rowColorMutedText"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="42dp"
                     android:background="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
@@ -384,12 +546,12 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="@string/color_special_key"
+                        android:text="@string/color_muted_text"
                         android:textColor="@color/app_text_primary"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
                     <View
-                        android:id="@+id/swatchSpecialKey"
+                        android:id="@+id/swatchMutedText"
                         android:layout_width="28dp"
                         android:layout_height="28dp" />
                 </LinearLayout>
@@ -397,7 +559,7 @@
                 <LinearLayout
                     android:id="@+id/rowColorBorder"
                     android:layout_width="match_parent"
-                    android:layout_height="44dp"
+                    android:layout_height="42dp"
                     android:background="?attr/selectableItemBackground"
                     android:gravity="center_vertical"
                     android:orientation="horizontal">
@@ -408,10 +570,108 @@
                         android:layout_weight="1"
                         android:text="@string/color_key_border"
                         android:textColor="@color/app_text_primary"
-                        android:textSize="14sp" />
+                        android:textSize="13.5sp" />
 
                     <View
                         android:id="@+id/swatchKeyBorder"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:layout_marginBottom="2dp"
+                    android:text="@string/color_group_special_enter"
+                    android:textColor="@color/accent_blue"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <LinearLayout
+                    android:id="@+id/rowColorSpecialKey"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_special_key"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchSpecialKey"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowColorSpecialKeyText"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_special_key_text"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchSpecialKeyText"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowColorEnterBg"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_enter_bg"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchEnterBg"
+                        android:layout_width="28dp"
+                        android:layout_height="28dp" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowColorEnterIcon"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:background="?attr/selectableItemBackground"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/color_enter_icon"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="13.5sp" />
+
+                    <View
+                        android:id="@+id/swatchEnterIcon"
                         android:layout_width="28dp"
                         android:layout_height="28dp" />
                 </LinearLayout>

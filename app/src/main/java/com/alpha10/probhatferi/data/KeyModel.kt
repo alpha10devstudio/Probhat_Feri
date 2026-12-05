@@ -89,6 +89,7 @@ data class ClipboardEntry(
 )
 
 enum class EditingAction(val label: String) {
+    SELECT("Select"),
     SELECT_ALL("Select All"),
     CUT("Cut"),
     COPY("Copy"),

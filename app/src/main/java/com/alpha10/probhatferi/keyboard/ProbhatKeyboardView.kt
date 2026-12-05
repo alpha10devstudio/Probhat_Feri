@@ -37,9 +37,11 @@ import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
 import com.alpha10.probhatferi.data.LongPressOption
+import com.alpha10.probhatferi.data.ResolvedThemePalette
 import com.alpha10.probhatferi.data.ShiftState
 import com.alpha10.probhatferi.data.SymbolCategory
 import com.alpha10.probhatferi.data.ThemeImageStorage
+import com.alpha10.probhatferi.data.ThemePaletteResolver
 import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.layout.EmojiCatalog
 import com.alpha10.probhatferi.layout.EnglishLayout
@@ -75,30 +77,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         fun onSuggestionSelected(word: String)
         fun onExtraSymbolSelected(item: ExtraSymbolItem)
         fun onEmojiSelected(emoji: String)
-        fun onEditingAction(action: EditingAction)
+        fun onEditingAction(action: EditingAction, selectMode: Boolean = false)
         fun onPasteClipboardItem(entry: ClipboardEntry)
         fun onTogglePinClipboardItem(entry: ClipboardEntry)
         fun onDeleteClipboardItem(entry: ClipboardEntry)
         fun onClearUnpinnedClipboard()
         fun onClipboardOpened()
     }
-
-    private data class ThemeColors(
-        val kbBg: Int,
-        val keyBg: Int,
-        val numberKeyBg: Int,
-        val specialBg: Int,
-        val enterBg: Int,
-        val panelBg: Int,
-        val borderColor: Int,
-        val text: Int,
-        val muted: Int,
-        val accent: Int,
-        val activeBlue: Int,
-        val isDark: Boolean,
-        val is3dKeys: Boolean = false,
-        val customTheme: CustomThemeConfig? = null
-    )
 
     private var listener: Listener? = null
     private var settings: KeyboardSettings = KeyboardSettings()
@@ -107,6 +92,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var displayMode: DisplayPanelMode = DisplayPanelMode.NORMAL
     private var activeSymbolCategory: SymbolCategory = SymbolCategory.GENERAL
     private var activeEmojiCategoryIndex: Int = 1 // Smileys by default
+    private var isEditingSelectActive: Boolean = false
     private var isSystemDark: Boolean = true
     private var isSensitiveField: Boolean = false
 
@@ -305,6 +291,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun resetToMainPanel(forceRender: Boolean = false) {
+        val stateChanged = displayMode != DisplayPanelMode.NORMAL ||
+            activeSymbolCategory != SymbolCategory.GENERAL ||
+            shiftState != ShiftState.OFF ||
+            pendingConfirmation != null ||
+            isEditingSelectActive ||
+            activeClipboardTab != ClipboardTab.RECENT
+        displayMode = DisplayPanelMode.NORMAL
+        activeSymbolCategory = SymbolCategory.GENERAL
+        shiftState = ShiftState.OFF
+        pendingConfirmation = null
+        isEditingSelectActive = false
+        activeClipboardTab = ClipboardTab.RECENT
+        dismissPopups()
+        if (stateChanged || forceRender) {
+            render()
+        }
+    }
+
     fun dismissPopups() {
         if (activePopup?.isShowing == true) {
             activePopup?.dismiss()
@@ -324,92 +329,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     private fun isDarkThemeActive(): Boolean {
-        val custom = ThemePresetCatalog.resolveActiveTheme(settings.activeThemeId, settings.savedCustomThemes)
-        if (custom != null) return custom.isDarkTone()
-        return when (settings.themeMode) {
-            KeyboardThemeMode.DARK -> true
-            KeyboardThemeMode.LIGHT -> false
-            KeyboardThemeMode.SYSTEM -> isSystemDark
-        }
+        return ThemePaletteResolver.isDarkEffective(settings, isSystemDark)
     }
 
-    private fun parseHex(hex: String, fallback: Int): Int {
-        return runCatching { Color.parseColor(hex) }.getOrDefault(fallback)
-    }
-
-    private fun withAlphaPercent(color: Int, percent: Int): Int {
-        val clamped = percent.coerceIn(15, 100)
-        if (clamped >= 100) return color
-        val alpha = ((clamped / 100f) * 255).toInt().coerceIn(25, 255)
-        return Color.argb(alpha, Color.red(color), Color.green(color), Color.blue(color))
-    }
-
-    private fun resolveColors(): ThemeColors {
-        val custom = ThemePresetCatalog.resolveActiveTheme(settings.activeThemeId, settings.savedCustomThemes)
-        if (custom != null) {
-            val kbBg = parseHex(custom.kbBgHex, Color.parseColor("#1E293B"))
-            val hasImg = !custom.imagePath.isNullOrBlank()
-            val alphaPct = if (hasImg) custom.kbTransparency else 100
-            val rawKey = parseHex(custom.keyBgHex, Color.parseColor("#334155"))
-            val rawSpecial = parseHex(custom.specialKeyHex, Color.parseColor("#253247"))
-            val keyBg = withAlphaPercent(rawKey, alphaPct)
-            val specialBg = withAlphaPercent(rawSpecial, alphaPct)
-            val numberKeyBg = withAlphaPercent(blendColor(rawKey, rawSpecial, 0.45f), alphaPct)
-            val borderColor = parseHex(custom.borderHex, Color.parseColor("#475569"))
-            val enterBg = parseHex(custom.enterBgHex, Color.parseColor("#1A73E8"))
-            val text = parseHex(custom.keyTextHex, Color.WHITE)
-            val muted = parseHex(custom.mutedHex, Color.parseColor("#94A3B8"))
-            val accent = parseHex(custom.accentHex, Color.parseColor("#38BDF8"))
-            val panelBg = withAlphaPercent(blendColor(kbBg, rawSpecial, 0.35f), if (hasImg) 92 else 100)
-            return ThemeColors(
-                kbBg = kbBg,
-                keyBg = keyBg,
-                numberKeyBg = numberKeyBg,
-                specialBg = specialBg,
-                enterBg = enterBg,
-                panelBg = panelBg,
-                borderColor = borderColor,
-                text = text,
-                muted = muted,
-                accent = accent,
-                activeBlue = Color.parseColor("#1A73E8"),
-                isDark = custom.isDarkTone(),
-                is3dKeys = custom.is3dKeys,
-                customTheme = custom
-            )
-        }
-
-        return if (isDarkThemeActive()) {
-            ThemeColors(
-                kbBg = Color.parseColor("#1E2125"),
-                keyBg = Color.parseColor("#3E434B"),
-                numberKeyBg = Color.parseColor("#2E343E"),
-                specialBg = Color.parseColor("#262B33"),
-                enterBg = Color.parseColor("#1A73E8"),
-                panelBg = Color.parseColor("#181A1E"),
-                borderColor = Color.parseColor("#545B66"),
-                text = Color.parseColor("#FFFFFF"),
-                muted = Color.parseColor("#9AA3AD"),
-                accent = Color.parseColor("#22C3E6"),
-                activeBlue = Color.parseColor("#1A73E8"),
-                isDark = true
-            )
-        } else {
-            ThemeColors(
-                kbBg = Color.parseColor("#D3D8E0"),
-                keyBg = Color.parseColor("#FFFFFF"),
-                numberKeyBg = Color.parseColor("#E5EBF3"),
-                specialBg = Color.parseColor("#B6C0CD"),
-                enterBg = Color.parseColor("#1A73E8"),
-                panelBg = Color.parseColor("#E3E7EE"),
-                borderColor = Color.parseColor("#CBD5E1"),
-                text = Color.parseColor("#111316"),
-                muted = Color.parseColor("#56606B"),
-                accent = Color.parseColor("#0A8AA8"),
-                activeBlue = Color.parseColor("#1A73E8"),
-                isDark = false
-            )
-        }
+    private fun resolveColors(): ResolvedThemePalette {
+        return ThemePaletteResolver.resolve(settings, isSystemDark)
     }
 
     private fun blendColor(c1: Int, c2: Int, ratio: Float): Int {
@@ -420,7 +344,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         return Color.rgb(r, g, b)
     }
 
-    private fun applyKeyboardBackground(colors: ThemeColors) {
+    private fun applyKeyboardBackground(colors: ResolvedThemePalette) {
         val custom = colors.customTheme
         val imgPath = custom?.imagePath
         if (custom == null || imgPath.isNullOrBlank()) {
@@ -474,7 +398,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         toolbarContainer.layoutParams = LayoutParams(
             LayoutParams.MATCH_PARENT,
             dp(settings.toolbarHeightDp)
-        )
+        ).apply {
+            topMargin = dp(2)
+            bottomMargin = dp(4)
+        }
         displayAreaContainer.layoutParams = LayoutParams(
             LayoutParams.MATCH_PARENT,
             computeDisplayAreaHeightPx()
@@ -487,7 +414,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     // ========== SECTION 1: CONTEXT ROW (SUGGESTIONS OR 8 SYMBOL CATEGORIES) ==========
 
-    private fun renderContextRow(colors: ThemeColors) {
+    private fun renderContextRow(colors: ResolvedThemePalette) {
         contextRowContainer.removeAllViews()
         contextRowContainer.setPadding(dp(4), dp(2), dp(4), dp(2))
 
@@ -503,7 +430,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun renderVoiceStatusInContextRow(colors: ThemeColors) {
+    private fun renderVoiceStatusInContextRow(colors: ResolvedThemePalette) {
         if (isVoiceListening) {
             val wave = VoiceWaveformView(context).apply {
                 setBarColor(colors.accent)
@@ -561,7 +488,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
     }
 
-    private fun renderSuggestionRow(colors: ThemeColors) {
+    private fun renderSuggestionRow(colors: ResolvedThemePalette) {
         val visibleSuggestions = suggestions.take(3)
         val slotContainer = LinearLayout(context).apply {
             orientation = HORIZONTAL
@@ -590,14 +517,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             visibleSuggestions.forEachIndexed { idx, word ->
                 val chip = TextView(context).apply {
                     text = word
-                    setTextColor(colors.text)
+                    setTextColor(colors.contextText)
                     setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
                     typeface = fontManager.resolveTypeface(word, role, settings.keyFontWeight.weight)
                     gravity = Gravity.CENTER
                     maxLines = 1
                     ellipsize = TextUtils.TruncateAt.END
                     setPadding(dp(8), dp(2), dp(8), dp(2))
-                    background = roundedDrawable(colors.specialBg, 7)
+                    background = roundedDrawable(colors.contextBg, 7)
                     setOnClickListener {
                         performKeyFeedback(this)
                         listener?.onSuggestionSelected(word)
@@ -618,13 +545,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val editActive = displayMode == DisplayPanelMode.EDITING
         val editBtn = FrameLayout(context).apply {
             background = roundedDrawable(
-                if (editActive) colors.activeBlue else colors.specialBg,
+                if (editActive) colors.toolbarActiveBg else colors.contextBg,
                 7
             )
             contentDescription = context.getString(R.string.toolbar_edit)
             setOnClickListener {
                 performKeyFeedback(this)
                 cancelVoiceIfActive()
+                isEditingSelectActive = false
                 displayMode = if (displayMode == DisplayPanelMode.EDITING) {
                     DisplayPanelMode.NORMAL
                 } else {
@@ -635,7 +563,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         val editIcon = ImageView(context).apply {
             setImageResource(R.drawable.ic_edit)
-            setColorFilter(if (editActive) Color.WHITE else colors.accent)
+            setColorFilter(if (editActive) colors.toolbarActiveIcon else colors.contextText)
         }
         editBtn.addView(editIcon, FrameLayout.LayoutParams(dp(16), dp(16), Gravity.CENTER))
         contextRowContainer.addView(
@@ -646,7 +574,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
     }
 
-    private fun renderSymbolCategoryTabs(colors: ThemeColors) {
+    private fun renderSymbolCategoryTabs(colors: ResolvedThemePalette) {
         val scroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
         }
@@ -664,13 +592,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             }
             val tab = TextView(context).apply {
                 text = category.title
-                setTextColor(if (selected) Color.WHITE else colors.text)
+                setTextColor(if (selected) colors.toolbarActiveIcon else colors.contextText)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 typeface = fontManager.resolveTypeface(category.title, role, settings.keyFontWeight.weight)
                 gravity = Gravity.CENTER
                 setPadding(dp(10), dp(4), dp(10), dp(4))
                 background = roundedDrawable(
-                    if (selected) colors.activeBlue else colors.specialBg,
+                    if (selected) colors.toolbarActiveBg else colors.contextBg,
                     7
                 )
                 setOnClickListener {
@@ -715,9 +643,20 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun renderToolbar(colors: ThemeColors) {
+    private fun renderToolbar(colors: ResolvedThemePalette) {
         toolbarContainer.removeAllViews()
-        toolbarContainer.setPadding(dp(4), dp(2), dp(4), dp(4))
+        val borderAlpha = Color.argb(
+            64,
+            Color.red(colors.borderColor),
+            Color.green(colors.borderColor),
+            Color.blue(colors.borderColor)
+        )
+        toolbarContainer.background = GradientDrawable().apply {
+            setColor(colors.toolbarBg)
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), borderAlpha)
+        }
+        toolbarContainer.setPadding(dp(4), dp(3), dp(4), dp(3))
 
         val darkActive = isDarkThemeActive()
         val themeIcon = if (darkActive) R.drawable.ic_sun else R.drawable.ic_moon
@@ -745,6 +684,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 context.getString(R.string.toolbar_emoji),
                 (activeHighlight == ToolbarHighlight.EMOJI) to {
                     cancelVoiceIfActive()
+                    isEditingSelectActive = false
                     displayMode = if (displayMode == DisplayPanelMode.EMOJI) {
                         DisplayPanelMode.NORMAL
                     } else {
@@ -758,6 +698,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 R.drawable.ic_mic,
                 context.getString(R.string.toolbar_mic),
                 (activeHighlight == ToolbarHighlight.MIC) to {
+                    isEditingSelectActive = false
                     if (!isVoiceListening && displayMode != DisplayPanelMode.NORMAL) {
                         displayMode = DisplayPanelMode.NORMAL
                         activeSymbolCategory = SymbolCategory.GENERAL
@@ -771,6 +712,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 context.getString(R.string.toolbar_clipboard),
                 (activeHighlight == ToolbarHighlight.CLIPBOARD) to {
                     cancelVoiceIfActive()
+                    isEditingSelectActive = false
                     pendingConfirmation = null
                     if (displayMode == DisplayPanelMode.CLIPBOARD) {
                         displayMode = DisplayPanelMode.NORMAL
@@ -789,6 +731,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 context.getString(R.string.toolbar_reset_keyboard),
                 (activeHighlight == ToolbarHighlight.KEYBOARD) to {
                     cancelVoiceIfActive()
+                    isEditingSelectActive = false
                     if (displayMode != DisplayPanelMode.NORMAL || shiftState != ShiftState.OFF) {
                         displayMode = DisplayPanelMode.NORMAL
                         activeSymbolCategory = SymbolCategory.GENERAL
@@ -806,17 +749,17 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             val (active, onClick) = stateAndAction
             val isMicActive = idx == 3 && active
             val pillBg = when {
-                isMicActive -> Color.parseColor("#DC2626")
-                active -> colors.keyBg
+                isMicActive -> Color.parseColor("#EF4444")
+                active -> colors.toolbarActiveBg
                 else -> Color.TRANSPARENT
             }
             val iconTint = when {
                 isMicActive -> Color.WHITE
-                active -> colors.activeBlue
-                else -> colors.accent
+                active -> colors.toolbarActiveIcon
+                else -> colors.toolbarIcon
             }
             val btn = FrameLayout(context).apply {
-                background = roundedDrawable(pillBg, 8)
+                background = if (pillBg == Color.TRANSPARENT) null else roundedDrawable(pillBg, 8)
                 contentDescription = desc
                 setOnClickListener {
                     performKeyFeedback(this)
@@ -828,13 +771,18 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 setColorFilter(iconTint)
             }
             btn.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
-            toolbarContainer.addView(btn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+            toolbarContainer.addView(
+                btn,
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
+                    if (idx < actions.lastIndex) marginEnd = dp(2)
+                }
+            )
         }
     }
 
     // ========== SECTION 3: KEYBOARD DISPLAY AREA (FIXED HEIGHT) ==========
 
-    private fun renderDisplayArea(colors: ThemeColors) {
+    private fun renderDisplayArea(colors: ResolvedThemePalette) {
         dismissPopups()
         if (displayMode != DisplayPanelMode.CLIPBOARD) {
             pendingConfirmation = null
@@ -859,7 +807,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun renderNormalKeyboard(colors: ThemeColors) {
+    private fun renderNormalKeyboard(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply { orientation = VERTICAL }
         val spacingPx = dp(settings.keySpacingDp)
         val shifted = shiftState != ShiftState.OFF
@@ -904,6 +852,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         textSizeOverrideSp = numSizeSp,
                         enablePreviewBubble = true,
                         bgColorOverride = colors.numberKeyBg,
+                        textColorOverride = colors.text,
                         alwaysAllowDirectLongPress = isOppositeDigitSwitch,
                         commitLongPressAsPlainText = isOppositeDigitSwitch,
                         onTap = {
@@ -997,7 +946,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    private fun renderGeneralSymbolKeyboard(colors: ThemeColors) {
+    private fun renderGeneralSymbolKeyboard(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply { orientation = VERTICAL }
         val spacingPx = dp(settings.keySpacingDp)
         val shifted = shiftState != ShiftState.OFF
@@ -1027,6 +976,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         textSizeOverrideSp = settings.symbolSizeSp.toFloat(),
                         enablePreviewBubble = true,
                         bgColorOverride = colors.numberKeyBg,
+                        textColorOverride = colors.text,
                         alwaysAllowDirectLongPress = true,
                         commitLongPressAsPlainText = true,
                         onTap = { listener?.onCommitText(digit) }
@@ -1102,7 +1052,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    private fun renderCategorySymbolPanel(colors: ThemeColors) {
+    private fun renderCategorySymbolPanel(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply { orientation = VERTICAL }
         val spacingPx = dp(settings.keySpacingDp)
         val items = SymbolLayout.itemsForCategory(activeSymbolCategory, settings.recentSymbols)
@@ -1180,7 +1130,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    private fun renderClipboardPanel(colors: ThemeColors) {
+    private fun renderClipboardPanel(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply {
             orientation = VERTICAL
             background = roundedDrawable(colors.panelBg, 10)
@@ -1231,12 +1181,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         ): TextView {
             return TextView(context).apply {
                 text = label
-                setTextColor(if (selected) Color.WHITE else colors.text)
+                setTextColor(if (selected) colors.toolbarActiveIcon else colors.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 gravity = Gravity.CENTER
                 setPadding(dp(12), dp(4), dp(12), dp(4))
                 background = roundedDrawable(
-                    if (selected) colors.activeBlue else colors.specialBg,
+                    if (selected) colors.toolbarActiveBg else colors.specialBg,
                     7
                 )
                 setOnClickListener {
@@ -1389,7 +1339,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     private fun renderClipboardConfirmOverlay(
         confirm: KeyboardConfirmState,
-        colors: ThemeColors
+        colors: ResolvedThemePalette
     ) {
         val scrim = FrameLayout(context).apply {
             setBackgroundColor(Color.argb(175, 0, 0, 0))
@@ -1482,7 +1432,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
     }
 
-    private fun renderEmojiPanel(colors: ThemeColors) {
+    private fun renderEmojiPanel(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply {
             orientation = VERTICAL
             background = roundedDrawable(colors.panelBg, 10)
@@ -1499,10 +1449,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             val selected = idx == activeEmojiCategoryIndex
             val tab = TextView(context).apply {
                 text = cat.title
-                setTextColor(if (selected) Color.WHITE else colors.text)
+                setTextColor(if (selected) colors.toolbarActiveIcon else colors.text)
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
                 setPadding(dp(10), dp(4), dp(10), dp(4))
-                background = roundedDrawable(if (selected) colors.activeBlue else colors.specialBg, 7)
+                background = roundedDrawable(if (selected) colors.toolbarActiveBg else colors.specialBg, 7)
                 setOnClickListener {
                     performKeyFeedback(this)
                     activeEmojiCategoryIndex = idx
@@ -1603,7 +1553,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
-    private fun renderEditingPanel(colors: ThemeColors) {
+    private fun renderEditingPanel(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply {
             orientation = VERTICAL
             background = roundedDrawable(colors.panelBg, 10)
@@ -1611,14 +1561,57 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         val spacingPx = dp(settings.keySpacingDp)
 
-        val rows = listOf(
-            listOf(EditingAction.SELECT_ALL, EditingAction.CUT, EditingAction.COPY, EditingAction.PASTE),
-            listOf(EditingAction.UNDO, EditingAction.REDO, EditingAction.LEFT, EditingAction.RIGHT),
-            listOf(EditingAction.UP, EditingAction.DOWN, EditingAction.HOME, EditingAction.END)
+        val row1Actions = listOf(
+            EditingAction.SELECT to 0.95f,
+            EditingAction.SELECT_ALL to 1.25f,
+            EditingAction.CUT to 0.9f,
+            EditingAction.COPY to 0.95f,
+            EditingAction.PASTE to 0.95f
+        )
+        val row1 = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+        row1Actions.forEachIndexed { idx, (action, weight) ->
+            val isSelectKey = action == EditingAction.SELECT
+            val isActiveSelect = isSelectKey && isEditingSelectActive
+            val btn = buildTextKey(
+                label = action.label,
+                hint = null,
+                keyId = null,
+                isSpecial = false,
+                fontRole = KeyFontRole.ENGLISH,
+                colors = colors,
+                directShiftChar = null,
+                comboPopupOptions = emptyList(),
+                textSizeOverrideSp = 12.5f,
+                enablePreviewBubble = false,
+                bgColorOverride = if (isActiveSelect) colors.toolbarActiveBg else null,
+                textColorOverride = if (isActiveSelect) colors.toolbarActiveIcon else colors.text,
+                onTap = {
+                    if (isSelectKey) {
+                        isEditingSelectActive = !isEditingSelectActive
+                        renderDisplayArea(resolveColors())
+                    } else {
+                        listener?.onEditingAction(action, isEditingSelectActive)
+                        if (action == EditingAction.CUT || action == EditingAction.PASTE) {
+                            isEditingSelectActive = false
+                            renderDisplayArea(resolveColors())
+                        }
+                    }
+                }
+            )
+            row1.addView(btn, LayoutParams(0, LayoutParams.MATCH_PARENT, weight).apply {
+                if (idx < row1Actions.lastIndex) marginEnd = spacingPx
+            })
+        }
+        root.addView(row1, weightedRowParams(spacingPx))
+
+        val remainingRows = listOf(
+            listOf(EditingAction.UNDO, EditingAction.REDO, EditingAction.HOME, EditingAction.END),
+            listOf(EditingAction.UP, EditingAction.DOWN, EditingAction.LEFT, EditingAction.RIGHT)
         )
 
-        rows.forEach { rowActions ->
+        remainingRows.forEachIndexed { rIdx, rowActions ->
             val row = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+            val isDirectionRow = rIdx == 1
             rowActions.forEachIndexed { idx, action ->
                 val btn = buildTextKey(
                     label = action.label,
@@ -1631,7 +1624,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     comboPopupOptions = emptyList(),
                     textSizeOverrideSp = 13f,
                     enablePreviewBubble = false,
-                    onTap = { listener?.onEditingAction(action) }
+                    repeatOnHold = isDirectionRow,
+                    onTap = { listener?.onEditingAction(action, isEditingSelectActive) }
                 )
                 row.addView(btn, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
                     if (idx < rowActions.lastIndex) marginEnd = spacingPx
@@ -1655,11 +1649,33 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 enablePreviewBubble = false,
                 onTap = {
                     cancelVoiceIfActive()
+                    isEditingSelectActive = false
                     displayMode = DisplayPanelMode.NORMAL
                     render()
                 }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply { marginEnd = spacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.3f).apply { marginEnd = spacingPx }
+        )
+        bottomBar.addView(
+            buildTextKey(
+                label = EditingAction.SELECT.label,
+                hint = null,
+                keyId = null,
+                isSpecial = !isEditingSelectActive,
+                fontRole = KeyFontRole.ENGLISH,
+                colors = colors,
+                directShiftChar = null,
+                comboPopupOptions = emptyList(),
+                textSizeOverrideSp = 13f,
+                enablePreviewBubble = false,
+                bgColorOverride = if (isEditingSelectActive) colors.toolbarActiveBg else colors.specialBg,
+                textColorOverride = if (isEditingSelectActive) colors.toolbarActiveIcon else colors.specialKeyText,
+                onTap = {
+                    isEditingSelectActive = !isEditingSelectActive
+                    renderDisplayArea(resolveColors())
+                }
+            ),
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.35f).apply { marginEnd = spacingPx }
         )
         bottomBar.addView(
             buildSpaceKey(
@@ -1670,7 +1686,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     if (settings.spaceSwipeLanguageSwitch) switchLanguage(1)
                 }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 4.5f).apply { marginEnd = spacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 3.35f).apply { marginEnd = spacingPx }
         )
         bottomBar.addView(
             buildBackspaceKey(colors),
@@ -1679,7 +1695,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         bottomBar.addView(
             buildIconKey(
                 iconRes = R.drawable.ic_enter,
-                iconTint = Color.WHITE,
+                iconTint = colors.enterIcon,
                 bgColor = colors.enterBg,
                 colors = colors,
                 contentDescription = "Enter",
@@ -1694,10 +1710,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     // ========== SHARED KEY & ROW BUILDERS ==========
 
-    private fun buildShiftKey(colors: ThemeColors): View {
+    private fun buildShiftKey(colors: ResolvedThemePalette): View {
         val shiftBg = when (shiftState) {
             ShiftState.OFF -> colors.specialBg
-            ShiftState.ON -> colors.activeBlue
+            ShiftState.ON -> colors.toolbarActiveBg
             ShiftState.CAPS_LOCK -> colors.accent
         }
         val shiftIcon = if (shiftState == ShiftState.CAPS_LOCK) {
@@ -1705,7 +1721,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         } else {
             R.drawable.ic_shift
         }
-        val shiftTint = if (shiftState == ShiftState.CAPS_LOCK) Color.BLACK else colors.text
+        val shiftTint = when (shiftState) {
+            ShiftState.OFF -> colors.specialKeyText
+            ShiftState.ON -> colors.toolbarActiveIcon
+            ShiftState.CAPS_LOCK -> Color.BLACK
+        }
         return buildIconKey(
             iconRes = shiftIcon,
             iconTint = shiftTint,
@@ -1733,10 +1753,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
     }
 
-    private fun buildBackspaceKey(colors: ThemeColors): View {
+    private fun buildBackspaceKey(colors: ResolvedThemePalette): View {
         return buildIconKey(
             iconRes = R.drawable.ic_backspace,
-            iconTint = colors.text,
+            iconTint = colors.specialKeyText,
             bgColor = colors.specialBg,
             colors = colors,
             contentDescription = "Backspace",
@@ -1746,7 +1766,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
     }
 
-    private fun buildBottomRow(colors: ThemeColors, inSymbolMode: Boolean): LinearLayout {
+    private fun buildBottomRow(colors: ResolvedThemePalette, inSymbolMode: Boolean): LinearLayout {
         val spacingPx = dp(settings.keySpacingDp)
         val bottomRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
         val symToggleLabel = when {
@@ -1786,7 +1806,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             bottomRow.addView(
                 buildIconKey(
                     iconRes = R.drawable.ic_language,
-                    iconTint = colors.text,
+                    iconTint = colors.specialKeyText,
                     bgColor = colors.specialBg,
                     colors = colors,
                     contentDescription = "Switch Language",
@@ -1849,7 +1869,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         bottomRow.addView(
             buildIconKey(
                 iconRes = R.drawable.ic_enter,
-                iconTint = Color.WHITE,
+                iconTint = colors.enterIcon,
                 bgColor = colors.enterBg,
                 colors = colors,
                 contentDescription = "Enter",
@@ -1887,7 +1907,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun keyDrawable(color: Int, colors: ThemeColors, isPressed: Boolean = false): Drawable {
+    private fun keyDrawable(color: Int, colors: ResolvedThemePalette, isPressed: Boolean = false): Drawable {
         val radiusPx = dp(settings.cornerRadiusDp).toFloat()
         if (!colors.is3dKeys) {
             return GradientDrawable().apply {
@@ -1943,17 +1963,20 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         keyId: String?,
         isSpecial: Boolean,
         fontRole: KeyFontRole,
-        colors: ThemeColors,
+        colors: ResolvedThemePalette,
         directShiftChar: String?,
         comboPopupOptions: List<LongPressOption>,
         textSizeOverrideSp: Float? = null,
         enablePreviewBubble: Boolean = true,
         bgColorOverride: Int? = null,
+        textColorOverride: Int? = null,
+        repeatOnHold: Boolean = false,
         alwaysAllowDirectLongPress: Boolean = false,
         commitLongPressAsPlainText: Boolean = false,
         onTap: () -> Unit
     ): View {
         val baseColor = bgColorOverride ?: if (isSpecial) colors.specialBg else colors.keyBg
+        val resolvedTextColor = textColorOverride ?: if (isSpecial) colors.specialKeyText else colors.text
         val padPx = dp(settings.keyPaddingDp)
         val container = FrameLayout(context).apply {
             setPadding(padPx, padPx, padPx, padPx)
@@ -1969,7 +1992,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
         val mainText = TextView(context).apply {
             text = label
-            setTextColor(colors.text)
+            setTextColor(resolvedTextColor)
             typeface = fontManager.resolveTypeface(label, fontRole, weightForRole(fontRole))
             setTextSize(
                 TypedValue.COMPLEX_UNIT_SP,
@@ -2028,7 +2051,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             view = container,
             normalBg = baseColor,
             pressedBg = colors.activeBlue,
-            repeatOnHold = false,
+            repeatOnHold = repeatOnHold,
             previewLabel = if (enablePreviewBubble) label else null,
             previewRole = fontRole,
             directShiftChar = directShiftChar,
@@ -2045,7 +2068,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         iconRes: Int,
         iconTint: Int,
         bgColor: Int,
-        colors: ThemeColors,
+        colors: ResolvedThemePalette,
         contentDescription: String,
         repeatOnHold: Boolean = false,
         isDeleteSound: Boolean = false,
@@ -2087,7 +2110,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
      */
     private fun buildSpaceKey(
         label: String,
-        colors: ThemeColors,
+        colors: ResolvedThemePalette,
         onTap: () -> Unit,
         onHorizontalSwipe: () -> Unit
     ): View {
@@ -2175,7 +2198,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         previewRole: KeyFontRole,
         directShiftChar: String?,
         comboPopupOptions: List<LongPressOption>,
-        colors: ThemeColors,
+        colors: ResolvedThemePalette,
         isDeleteSound: Boolean = false,
         isEnterSound: Boolean = false,
         alwaysAllowDirectLongPress: Boolean = false,
@@ -2357,7 +2380,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         anchor: View,
         label: String,
         role: KeyFontRole,
-        colors: ThemeColors,
+        colors: ResolvedThemePalette,
         isSecondaryHighlight: Boolean = false
     ) {
         if (anchor.windowToken == null) return
@@ -2369,7 +2392,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }.also { previewTextView = it }
 
         tv.text = label
-        tv.setTextColor(if (isSecondaryHighlight) Color.WHITE else colors.text)
+        tv.setTextColor(if (isSecondaryHighlight) colors.toolbarActiveIcon else colors.text)
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, settings.previewBubbleTextSizeSp.toFloat())
         tv.typeface = fontManager.resolveTypeface(label, role, weightForRole(role))
         tv.setPadding(dp(12), dp(6), dp(12), dp(6))
@@ -2441,7 +2464,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private fun showDeveloperComboPopup(
         anchor: View,
         options: List<LongPressOption>,
-        colors: ThemeColors
+        colors: ResolvedThemePalette
     ) {
         if (options.isEmpty()) return
         dismissPopups()
@@ -2520,7 +2543,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         return if (isPureAscii) KeyFontRole.ASCII_SYMBOL else KeyFontRole.UNICODE_SYMBOL
     }
 
-    private fun buildPanelNavButton(label: String, colors: ThemeColors, onClick: () -> Unit): TextView {
+    private fun buildPanelNavButton(label: String, colors: ResolvedThemePalette, onClick: () -> Unit): TextView {
         return TextView(context).apply {
             text = label
             setTextColor(colors.text)
@@ -2535,7 +2558,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
-    private fun buildEmptyMessage(msg: String, colors: ThemeColors): TextView {
+    private fun buildEmptyMessage(msg: String, colors: ResolvedThemePalette): TextView {
         return TextView(context).apply {
             text = msg
             setTextColor(colors.muted)
