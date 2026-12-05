@@ -277,6 +277,20 @@
                         android:textColor="@color/app_text_primary" />
 
                     <RadioButton
+                        android:id="@+id/rbClip3h"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/clip_autodelete_3h"
+                        android:textColor="@color/app_text_primary" />
+
+                    <RadioButton
+                        android:id="@+id/rbClip12h"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/clip_autodelete_12h"
+                        android:textColor="@color/app_text_primary" />
+
+                    <RadioButton
                         android:id="@+id/rbClip24h"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"

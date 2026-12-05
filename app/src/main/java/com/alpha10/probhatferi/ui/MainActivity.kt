@@ -21,7 +21,9 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -34,6 +36,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.alpha10.probhatferi.BuildConfig
 import com.alpha10.probhatferi.R
+import com.alpha10.probhatferi.clipboard.ClipboardRepository
 import com.alpha10.probhatferi.data.BracketPairMode
 import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.KeyFontWeightOption
@@ -82,6 +85,9 @@ class MainActivity : AppCompatActivity() {
     private var latestSettings: KeyboardSettings = KeyboardSettings()
     private var isBindingSettings = false
     private var showAllPresetThemes = false
+    private var editingCustomThemeId: String? = null
+    private var isThemeMultiDeleteMode = false
+    private val selectedThemeIdsForDelete = mutableSetOf<String>()
 
     private val micPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -410,6 +416,12 @@ class MainActivity : AppCompatActivity() {
         t.switchSmartPunctuation.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setSmartPunctuationEnabled(checked) }
         }
+        t.switchSmartSpace.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setSmartSpaceEnabled(checked) }
+        }
+        t.switchSmartSpaceClear.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setSmartSpaceClearEnabled(checked) }
+        }
         t.switchPreviewBubble.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setPreviewBubbleEnabled(checked) }
         }
@@ -540,6 +552,8 @@ class MainActivity : AppCompatActivity() {
             t.switchKeypressSound,
             t.switchHaptic,
             t.switchSmartPunctuation,
+            t.switchSmartSpace,
+            t.switchSmartSpaceClear,
             t.switchDirectShiftLongPress,
             t.switchDevCombos,
             t.switchSpaceSwipeLang,
@@ -751,12 +765,21 @@ class MainActivity : AppCompatActivity() {
             pickThemeImageLauncher.launch("image/*")
         }
         th.btnRemoveThemeImage.setOnClickListener {
-            val oldPath = latestSettings.builderTheme.imagePath
-            lifecycleScope.launch {
-                settingsRepository.updateBuilderTheme { it.copy(imagePath = null) }
-                val referenced = latestSettings.savedCustomThemes.mapNotNull { it.imagePath }.toSet()
-                withContext(Dispatchers.IO) {
-                    ThemeImageStorage.deleteImageIfUnreferenced(oldPath, referenced)
+            val oldPath = latestSettings.builderTheme.imagePath ?: return@setOnClickListener
+            ThemeDialogs.showConfirmation(
+                context = this,
+                title = "Remove Background Image",
+                message = "থিম বিল্ডার থেকে ব্যাকগ্রাউন্ড ছবিটি সরিয়ে ফেলা হবে?",
+                positiveText = "Remove",
+                isDestructive = true
+            ) {
+                lifecycleScope.launch {
+                    settingsRepository.updateBuilderTheme { it.copy(imagePath = null) }
+                    val referenced = latestSettings.savedCustomThemes.mapNotNull { it.imagePath }.toSet()
+                    withContext(Dispatchers.IO) {
+                        ThemeImageStorage.deleteImageIfUnreferenced(oldPath, referenced)
+                    }
+                    Toast.makeText(this@MainActivity, "ব্যাকগ্রাউন্ড ছবি সরানো হয়েছে", Toast.LENGTH_SHORT).show()
                 }
             }
         }
@@ -816,13 +839,85 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        th.btnCancelThemeEdit.setOnClickListener {
+            exitCustomThemeEditMode(clearNameInput = true)
+        }
+
         th.btnSaveCustomTheme.setOnClickListener {
             val enteredName = th.etCustomThemeName.text?.toString().orEmpty()
+            th.etCustomThemeName.error = null
+            val wasEditingId = editingCustomThemeId
             lifecycleScope.launch {
-                val saved = settingsRepository.saveBuilderAsCustomTheme(enteredName)
-                th.etCustomThemeName.setText("")
-                Toast.makeText(this@MainActivity, "\"${saved.name}\" সেভ ও সক্রিয় হয়েছে", Toast.LENGTH_SHORT).show()
+                when (val result = settingsRepository.saveOrUpdateCustomTheme(wasEditingId, enteredName)) {
+                    is SettingsRepository.ThemeSaveResult.Success -> {
+                        exitCustomThemeEditMode(clearNameInput = true)
+                        val msg = if (wasEditingId != null) {
+                            "\"${result.theme.name}\" আপডেট ও সক্রিয় হয়েছে"
+                        } else {
+                            "\"${result.theme.name}\" সেভ ও সক্রিয় হয়েছে"
+                        }
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_SHORT).show()
+                    }
+                    SettingsRepository.ThemeSaveResult.DuplicateName -> {
+                        th.etCustomThemeName.error = getString(R.string.msg_duplicate_theme_name)
+                        Toast.makeText(
+                            this@MainActivity,
+                            R.string.msg_duplicate_theme_name,
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    SettingsRepository.ThemeSaveResult.NotFound -> {
+                        exitCustomThemeEditMode(clearNameInput = true)
+                        Toast.makeText(this@MainActivity, "থিমটি খুঁজে পাওয়া যায়নি", Toast.LENGTH_SHORT).show()
+                    }
+                }
             }
+        }
+
+        th.btnToggleThemeMultiSelect.setOnClickListener {
+            isThemeMultiDeleteMode = !isThemeMultiDeleteMode
+            if (!isThemeMultiDeleteMode) {
+                selectedThemeIdsForDelete.clear()
+            }
+            renderSavedCustomThemes(latestSettings)
+        }
+
+        th.btnDeleteSelectedThemes.setOnClickListener {
+            val count = selectedThemeIdsForDelete.size
+            if (count == 0) return@setOnClickListener
+            ThemeDialogs.showConfirmation(
+                context = this,
+                title = "Delete $count Custom Themes",
+                message = "নির্বাচিত $countটি Custom Theme স্থায়ীভাবে মুছে ফেলা হবে?",
+                positiveText = "Delete All ($count)",
+                isDestructive = true
+            ) {
+                val toDelete = selectedThemeIdsForDelete.toSet()
+                lifecycleScope.launch {
+                    settingsRepository.deleteCustomThemes(toDelete)
+                    if (editingCustomThemeId in toDelete) {
+                        exitCustomThemeEditMode(clearNameInput = true)
+                    }
+                    selectedThemeIdsForDelete.clear()
+                    isThemeMultiDeleteMode = false
+                    Toast.makeText(
+                        this@MainActivity,
+                        "${toDelete.size}টি Custom Theme মুছে ফেলা হয়েছে",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+        }
+    }
+
+    private fun exitCustomThemeEditMode(clearNameInput: Boolean) {
+        val th = binding.pageThemes
+        editingCustomThemeId = null
+        th.layoutEditingThemeBanner.visibility = View.GONE
+        th.btnSaveCustomTheme.setText(R.string.btn_save_theme)
+        th.etCustomThemeName.error = null
+        if (clearNameInput) {
+            th.etCustomThemeName.setText("")
         }
     }
 
@@ -903,7 +998,23 @@ class MainActivity : AppCompatActivity() {
         val th = binding.pageThemes
         th.savedThemesContainer.removeAllViews()
         val list = settings.savedCustomThemes
+        val existingIds = list.map { it.id }.toSet()
+        selectedThemeIdsForDelete.retainAll(existingIds)
+        if (list.isEmpty()) {
+            isThemeMultiDeleteMode = false
+            selectedThemeIdsForDelete.clear()
+        }
+
         th.tvSavedThemesEmpty.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
+        th.btnToggleThemeMultiSelect.visibility = if (list.isNotEmpty()) View.VISIBLE else View.GONE
+        th.btnToggleThemeMultiSelect.setText(
+            if (isThemeMultiDeleteMode) R.string.btn_cancel_select else R.string.btn_select_themes
+        )
+        th.layoutThemeMultiActions.visibility = if (isThemeMultiDeleteMode && list.isNotEmpty()) View.VISIBLE else View.GONE
+        th.tvSelectedThemesCount.text = "${selectedThemeIdsForDelete.size}টি নির্বাচিত"
+        th.btnDeleteSelectedThemes.isEnabled = selectedThemeIdsForDelete.isNotEmpty()
+        th.btnDeleteSelectedThemes.alpha = if (selectedThemeIdsForDelete.isNotEmpty()) 1f else 0.5f
+
         if (list.isEmpty()) return
 
         val activeBlue = ContextCompat.getColor(this, R.color.accent_blue)
@@ -913,12 +1024,25 @@ class MainActivity : AppCompatActivity() {
 
         list.forEach { theme ->
             val isActive = settings.activeThemeId == theme.id
+            val isSelectedForDelete = theme.id in selectedThemeIdsForDelete
             val card = MaterialCardView(this).apply {
                 setCardBackgroundColor(Color.WHITE)
                 radius = dp(12).toFloat()
                 cardElevation = 0f
-                strokeColor = if (isActive) activeBlue else strokeDefault
-                strokeWidth = if (isActive) dp(2) else dp(1)
+                strokeColor = when {
+                    isThemeMultiDeleteMode && isSelectedForDelete -> dangerColor
+                    isActive -> activeBlue
+                    else -> strokeDefault
+                }
+                strokeWidth = if ((isThemeMultiDeleteMode && isSelectedForDelete) || isActive) dp(2) else dp(1)
+                if (isThemeMultiDeleteMode) {
+                    setOnClickListener {
+                        if (!selectedThemeIdsForDelete.add(theme.id)) {
+                            selectedThemeIdsForDelete.remove(theme.id)
+                        }
+                        renderSavedCustomThemes(latestSettings)
+                    }
+                }
             }
             val root = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -928,6 +1052,24 @@ class MainActivity : AppCompatActivity() {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
             }
+            if (isThemeMultiDeleteMode) {
+                val cb = CheckBox(this).apply {
+                    isChecked = isSelectedForDelete
+                    setOnCheckedChangeListener { _, checked ->
+                        if (checked) {
+                            selectedThemeIdsForDelete.add(theme.id)
+                        } else {
+                            selectedThemeIdsForDelete.remove(theme.id)
+                        }
+                        renderSavedCustomThemes(latestSettings)
+                    }
+                }
+                top.addView(cb, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { marginEnd = dp(4) })
+            }
+
             val thumbWrap = FrameLayout(this)
             thumbWrap.addView(KeyboardPreviewHelper.buildThemeCardThumbnail(this, theme, fontManager))
             top.addView(thumbWrap, LinearLayout.LayoutParams(dp(96), ViewGroup.LayoutParams.WRAP_CONTENT).apply {
@@ -955,54 +1097,108 @@ class MainActivity : AppCompatActivity() {
             top.addView(titleCol, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
             root.addView(top)
 
-            val actions = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                setPadding(0, dp(8), 0, 0)
-            }
-            fun actionChip(label: String, tint: Int, onClick: () -> Unit) {
-                val btn = TextView(this).apply {
-                    text = label
-                    setTextColor(tint)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-                    setTypeface(null, Typeface.BOLD)
-                    setPadding(dp(10), dp(5), dp(10), dp(5))
-                    background = GradientDrawable().apply {
-                        setColor(Color.parseColor("#F8FAFC"))
-                        cornerRadius = dp(8).toFloat()
-                        setStroke(1, strokeDefault)
+            if (!isThemeMultiDeleteMode) {
+                val actionScroll = HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                }
+                val actions = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(0, dp(8), 0, 0)
+                }
+                fun actionChip(label: String, tint: Int, onClick: () -> Unit) {
+                    val btn = TextView(this).apply {
+                        text = label
+                        setTextColor(tint)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                        setTypeface(null, Typeface.BOLD)
+                        setPadding(dp(10), dp(5), dp(10), dp(5))
+                        background = GradientDrawable().apply {
+                            setColor(Color.parseColor("#F8FAFC"))
+                            cornerRadius = dp(8).toFloat()
+                            setStroke(1, strokeDefault)
+                        }
+                        setOnClickListener { onClick() }
                     }
-                    setOnClickListener { onClick() }
+                    actions.addView(btn, LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.WRAP_CONTENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    ).apply { marginEnd = dp(6) })
                 }
-                actions.addView(btn, LinearLayout.LayoutParams(
-                    ViewGroup.LayoutParams.WRAP_CONTENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
-                ).apply { marginEnd = dp(6) })
-            }
 
-            actionChip(if (isActive) "Applied" else "Apply", activeBlue) {
-                lifecycleScope.launch { settingsRepository.setActiveThemeId(theme.id) }
-            }
-            actionChip("Rename", ContextCompat.getColor(this, R.color.app_text_primary)) {
-                ThemeDialogs.showRenameDialog(this, theme.name) { nextName ->
-                    lifecycleScope.launch { settingsRepository.renameCustomTheme(theme.id, nextName) }
+                actionChip(if (isActive) "Applied" else "Apply", activeBlue) {
+                    lifecycleScope.launch { settingsRepository.setActiveThemeId(theme.id) }
                 }
-            }
-            actionChip("Duplicate", ContextCompat.getColor(this, R.color.app_text_primary)) {
-                lifecycleScope.launch { settingsRepository.duplicateCustomTheme(theme.id) }
-            }
-            actionChip("Delete", dangerColor) {
-                ThemeDialogs.showConfirmation(
-                    context = this,
-                    title = "Delete Custom Theme",
-                    message = "\"${theme.name}\" থিমটি স্থায়ীভাবে মুছে ফেলা হবে?",
-                    positiveText = "Delete",
-                    isDestructive = true
-                ) {
-                    lifecycleScope.launch { settingsRepository.deleteCustomTheme(theme.id) }
+                actionChip("Edit", activeBlue) {
+                    editingCustomThemeId = theme.id
+                    th.layoutEditingThemeBanner.visibility = View.VISIBLE
+                    th.tvEditingThemeLabel.text = getString(R.string.theme_editing_label, theme.name)
+                    th.btnSaveCustomTheme.setText(R.string.btn_update_theme)
+                    th.etCustomThemeName.setText(theme.name)
+                    th.etCustomThemeName.error = null
+                    lifecycleScope.launch {
+                        settingsRepository.loadThemeIntoBuilder(theme)
+                        th.svThemes.smoothScrollTo(0, th.cardCustomBuilder.top)
+                    }
                 }
-            }
+                actionChip("Rename", ContextCompat.getColor(this, R.color.app_text_primary)) {
+                    ThemeDialogs.showRenameDialog(
+                        context = this,
+                        currentName = theme.name,
+                        isDuplicate = { candidate ->
+                            ThemePresetCatalog.isDuplicateCustomName(
+                                candidate = candidate,
+                                existingThemes = latestSettings.savedCustomThemes,
+                                excludeThemeId = theme.id
+                            )
+                        }
+                    ) { nextName ->
+                        lifecycleScope.launch {
+                            val ok = settingsRepository.renameCustomTheme(theme.id, nextName)
+                            if (!ok) {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    R.string.msg_duplicate_theme_name,
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else if (editingCustomThemeId == theme.id) {
+                                th.tvEditingThemeLabel.text = getString(R.string.theme_editing_label, nextName)
+                                th.etCustomThemeName.setText(nextName)
+                            }
+                        }
+                    }
+                }
+                actionChip("Duplicate", ContextCompat.getColor(this, R.color.app_text_primary)) {
+                    lifecycleScope.launch {
+                        val dup = settingsRepository.duplicateCustomTheme(theme.id)
+                        if (dup != null) {
+                            Toast.makeText(
+                                this@MainActivity,
+                                "\"${dup.name}\" তৈরি হয়েছে",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    }
+                }
+                actionChip("Delete", dangerColor) {
+                    ThemeDialogs.showConfirmation(
+                        context = this,
+                        title = "Delete Custom Theme",
+                        message = "\"${theme.name}\" থিমটি স্থায়ীভাবে মুছে ফেলা হবে?",
+                        positiveText = "Delete",
+                        isDestructive = true
+                    ) {
+                        lifecycleScope.launch {
+                            settingsRepository.deleteCustomTheme(theme.id)
+                            if (editingCustomThemeId == theme.id) {
+                                exitCustomThemeEditMode(clearNameInput = true)
+                            }
+                        }
+                    }
+                }
 
-            root.addView(actions)
+                actionScroll.addView(actions)
+                root.addView(actionScroll)
+            }
             card.addView(root)
             th.savedThemesContainer.addView(card, LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1050,11 +1246,18 @@ class MainActivity : AppCompatActivity() {
             if (isBindingSettings) return@setOnCheckedChangeListener
             val hours = when (checkedId) {
                 R.id.rbClip1h -> 1
+                R.id.rbClip3h -> 3
+                R.id.rbClip12h -> 12
                 R.id.rbClip24h -> 24
                 R.id.rbClip7d -> 168
                 else -> 0
             }
-            lifecycleScope.launch { settingsRepository.setClipboardAutoDeleteHours(hours) }
+            lifecycleScope.launch {
+                settingsRepository.setClipboardAutoDeleteHours(hours)
+                if (hours > 0) {
+                    ClipboardRepository(applicationContext).pruneExpiredNow(hours)
+                }
+            }
         }
 
         m.switchDiagnosticMode.setOnCheckedChangeListener { _, checked ->
@@ -1314,6 +1517,8 @@ class MainActivity : AppCompatActivity() {
                     t.switchVolumeCursor.isChecked = s.volumeCursorControlEnabled
                     t.switchEnglishCaseConvert.isChecked = s.englishSelectionCaseConversionEnabled
                     t.switchSmartPunctuation.isChecked = s.smartPunctuationEnabled
+                    t.switchSmartSpace.isChecked = s.smartSpaceEnabled
+                    t.switchSmartSpaceClear.isChecked = s.smartSpaceClearEnabled
                     t.switchPreviewBubble.isChecked = s.previewBubbleEnabled
                     val durSnapped = ((s.previewBubbleDurationMs / 10f).roundToInt() * 10).coerceIn(50, 800)
                     t.sliderPreviewDuration.value = durSnapped.toFloat()
@@ -1466,6 +1671,8 @@ class MainActivity : AppCompatActivity() {
                     m.tvClipLimit.text = getString(R.string.setting_clip_limit, s.clipboardHistoryLimit)
                     when (s.clipboardAutoDeleteHours) {
                         1 -> m.rgClipAutoDelete.check(R.id.rbClip1h)
+                        3 -> m.rgClipAutoDelete.check(R.id.rbClip3h)
+                        12 -> m.rgClipAutoDelete.check(R.id.rbClip12h)
                         24 -> m.rgClipAutoDelete.check(R.id.rbClip24h)
                         168 -> m.rgClipAutoDelete.check(R.id.rbClip7d)
                         else -> m.rgClipAutoDelete.check(R.id.rbClipNever)

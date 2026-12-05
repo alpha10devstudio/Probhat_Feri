@@ -48,6 +48,8 @@ class SettingsRepository(private val context: Context) {
         val PREVIEW_BUBBLE_ENABLED = booleanPreferencesKey("preview_bubble_enabled")
         val PREVIEW_BUBBLE_DURATION_MS = intPreferencesKey("preview_bubble_duration_ms")
         val SMART_PUNCTUATION_ENABLED = booleanPreferencesKey("smart_punctuation_enabled")
+        val SMART_SPACE_ENABLED = booleanPreferencesKey("smart_space_enabled")
+        val SMART_SPACE_CLEAR_ENABLED = booleanPreferencesKey("smart_space_clear_enabled")
 
         val VOICE_TYPING_ENABLED = booleanPreferencesKey("voice_typing_enabled")
         val VOICE_LANGUAGE_MODE = stringPreferencesKey("voice_language_mode")
@@ -139,6 +141,8 @@ class SettingsRepository(private val context: Context) {
                         KeyboardSettings.MAX_PREVIEW_DURATION_MS
                     ),
                 smartPunctuationEnabled = prefs[Keys.SMART_PUNCTUATION_ENABLED] ?: true,
+                smartSpaceEnabled = prefs[Keys.SMART_SPACE_ENABLED] ?: true,
+                smartSpaceClearEnabled = prefs[Keys.SMART_SPACE_CLEAR_ENABLED] ?: true,
 
                 voiceTypingEnabled = prefs[Keys.VOICE_TYPING_ENABLED] ?: true,
                 voiceLanguageMode = prefs[Keys.VOICE_LANGUAGE_MODE]?.let {
@@ -213,8 +217,11 @@ class SettingsRepository(private val context: Context) {
                 toolbarHeightDp = (prefs[Keys.TOOLBAR_HEIGHT_DP] ?: 40).coerceIn(32, 56),
                 contextRowHeightDp = (prefs[Keys.CONTEXT_ROW_HEIGHT_DP] ?: 36).coerceIn(28, 52),
 
-                activeThemeId = prefs[Keys.ACTIVE_THEME_ID] ?: ThemePresetCatalog.DEFAULT_PRESET_ID,
-                savedCustomThemes = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]),
+                activeThemeId = (prefs[Keys.ACTIVE_THEME_ID] ?: ThemePresetCatalog.DEFAULT_PRESET_ID).let {
+                    if (it == ThemePresetCatalog.LEGACY_3D_THEME_ID) ThemePresetCatalog.DEFAULT_3D_THEME_ID else it
+                },
+                savedCustomThemes = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON])
+                    .filterNot { it.id == ThemePresetCatalog.LEGACY_3D_THEME_ID || it.id == ThemePresetCatalog.DEFAULT_3D_THEME_ID },
                 builderTheme = ThemeCodec.decodeTheme(prefs[Keys.BUILDER_THEME_JSON])
                     ?: CustomThemeConfig(id = "builder_draft", name = "My Custom Theme"),
 
@@ -239,7 +246,8 @@ class SettingsRepository(private val context: Context) {
 
                 clipboardEnabled = prefs[Keys.CLIPBOARD_ENABLED] ?: true,
                 clipboardHistoryLimit = (prefs[Keys.CLIPBOARD_LIMIT] ?: 20).coerceIn(5, 50),
-                clipboardAutoDeleteHours = prefs[Keys.CLIPBOARD_AUTO_DELETE_HOURS] ?: 0,
+                clipboardAutoDeleteHours = prefs[Keys.CLIPBOARD_AUTO_DELETE_HOURS]
+                    ?: KeyboardSettings.DEFAULT_CLIPBOARD_AUTO_DELETE_HOURS,
                 developerDiagnosticMode = prefs[Keys.DEVELOPER_DIAGNOSTIC_MODE] ?: false
             )
         }
@@ -304,6 +312,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSmartPunctuationEnabled(enabled: Boolean) {
         context.probhatSettingsDataStore.edit { it[Keys.SMART_PUNCTUATION_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartSpaceEnabled(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SMART_SPACE_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartSpaceClearEnabled(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SMART_SPACE_CLEAR_ENABLED] = enabled }
     }
 
     // Voice Typing
@@ -465,21 +481,37 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    sealed interface ThemeSaveResult {
+        data class Success(val theme: CustomThemeConfig) : ThemeSaveResult
+        data object DuplicateName : ThemeSaveResult
+        data object NotFound : ThemeSaveResult
+    }
+
     // Themes & Custom Builder
     suspend fun ensureDefaultThemesSeeded() {
         context.probhatSettingsDataStore.edit { prefs ->
-            if (prefs[Keys.DEFAULT_3D_SEEDED] == true) return@edit
-            val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).toMutableList()
-            if (current.none { it.id == ThemePresetCatalog.DEFAULT_3D_THEME_ID }) {
-                current.add(ThemePresetCatalog.THREE_D_KEYS_THEME)
-                prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(current)
+            val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON])
+            val cleaned = current.filterNot {
+                it.id == ThemePresetCatalog.LEGACY_3D_THEME_ID ||
+                    it.id == ThemePresetCatalog.DEFAULT_3D_THEME_ID
+            }
+            if (cleaned.size != current.size) {
+                prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(cleaned)
+            }
+            if (prefs[Keys.ACTIVE_THEME_ID] == ThemePresetCatalog.LEGACY_3D_THEME_ID) {
+                prefs[Keys.ACTIVE_THEME_ID] = ThemePresetCatalog.DEFAULT_3D_THEME_ID
             }
             prefs[Keys.DEFAULT_3D_SEEDED] = true
         }
     }
 
     suspend fun setActiveThemeId(themeId: String) {
-        context.probhatSettingsDataStore.edit { it[Keys.ACTIVE_THEME_ID] = themeId }
+        val normalized = if (themeId == ThemePresetCatalog.LEGACY_3D_THEME_ID) {
+            ThemePresetCatalog.DEFAULT_3D_THEME_ID
+        } else {
+            themeId
+        }
+        context.probhatSettingsDataStore.edit { it[Keys.ACTIVE_THEME_ID] = normalized }
     }
 
     suspend fun updateBuilderTheme(transform: (CustomThemeConfig) -> CustomThemeConfig) {
@@ -491,58 +523,127 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun saveBuilderAsCustomTheme(name: String): CustomThemeConfig {
-        lateinit var savedTheme: CustomThemeConfig
+    suspend fun loadThemeIntoBuilder(theme: CustomThemeConfig) {
+        context.probhatSettingsDataStore.edit { prefs ->
+            prefs[Keys.BUILDER_THEME_JSON] = ThemeCodec.encodeTheme(
+                theme.copy(id = "builder_draft", isPreset = false)
+            )
+        }
+    }
+
+    suspend fun saveOrUpdateCustomTheme(editingThemeId: String?, name: String): ThemeSaveResult {
+        var result: ThemeSaveResult = ThemeSaveResult.NotFound
         context.probhatSettingsDataStore.edit { prefs ->
             val draft = ThemeCodec.decodeTheme(prefs[Keys.BUILDER_THEME_JSON])
                 ?: CustomThemeConfig(id = "builder_draft", name = "My Custom Theme")
-            val existing = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).toMutableList()
-            val finalName = name.trim().ifEmpty { "Custom Theme ${existing.size + 1}" }
-            savedTheme = draft.copy(
-                id = "custom_${System.currentTimeMillis()}",
-                name = finalName,
-                isPreset = false
-            )
-            existing.add(0, savedTheme)
-            prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(existing)
-            prefs[Keys.ACTIVE_THEME_ID] = savedTheme.id
+            val existing = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON])
+                .filterNot {
+                    it.id == ThemePresetCatalog.LEGACY_3D_THEME_ID ||
+                        it.id == ThemePresetCatalog.DEFAULT_3D_THEME_ID
+                }
+                .toMutableList()
+
+            val cleanedInput = name.trim()
+
+            if (editingThemeId == null) {
+                val finalName = cleanedInput.ifEmpty {
+                    ThemePresetCatalog.generateDefaultUniqueName(existing)
+                }
+                if (ThemePresetCatalog.isDuplicateCustomName(finalName, existing)) {
+                    result = ThemeSaveResult.DuplicateName
+                    return@edit
+                }
+                val savedTheme = draft.copy(
+                    id = "custom_${System.currentTimeMillis()}",
+                    name = finalName,
+                    isPreset = false
+                )
+                existing.add(0, savedTheme)
+                prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(existing)
+                prefs[Keys.ACTIVE_THEME_ID] = savedTheme.id
+                result = ThemeSaveResult.Success(savedTheme)
+            } else {
+                val idx = existing.indexOfFirst { it.id == editingThemeId }
+                if (idx < 0) {
+                    result = ThemeSaveResult.NotFound
+                    return@edit
+                }
+                val oldTheme = existing[idx]
+                val finalName = cleanedInput.ifEmpty { oldTheme.name }
+                if (ThemePresetCatalog.isDuplicateCustomName(finalName, existing, excludeThemeId = editingThemeId)) {
+                    result = ThemeSaveResult.DuplicateName
+                    return@edit
+                }
+                val updatedTheme = draft.copy(
+                    id = oldTheme.id,
+                    name = finalName,
+                    isPreset = false,
+                    is3dKeys = oldTheme.is3dKeys
+                )
+                existing[idx] = updatedTheme
+                prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(existing)
+                prefs[Keys.ACTIVE_THEME_ID] = updatedTheme.id
+                val refs = existing.mapNotNull { it.imagePath }.toSet()
+                if (oldTheme.imagePath != updatedTheme.imagePath) {
+                    ThemeImageStorage.deleteImageIfUnreferenced(oldTheme.imagePath, refs)
+                }
+                result = ThemeSaveResult.Success(updatedTheme)
+            }
         }
-        return savedTheme
+        return result
     }
 
-    suspend fun renameCustomTheme(themeId: String, newName: String) {
+    suspend fun renameCustomTheme(themeId: String, newName: String): Boolean {
         val cleaned = newName.trim()
-        if (cleaned.isEmpty()) return
+        if (cleaned.isEmpty()) return false
+        var renamed = false
         context.probhatSettingsDataStore.edit { prefs ->
-            val updated = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).map {
+            val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON])
+            if (ThemePresetCatalog.isDuplicateCustomName(cleaned, current, excludeThemeId = themeId)) {
+                renamed = false
+                return@edit
+            }
+            val updated = current.map {
                 if (it.id == themeId) it.copy(name = cleaned) else it
             }
             prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(updated)
+            renamed = true
         }
+        return renamed
     }
 
-    suspend fun duplicateCustomTheme(themeId: String) {
+    suspend fun duplicateCustomTheme(themeId: String): CustomThemeConfig? {
+        var duplicated: CustomThemeConfig? = null
         context.probhatSettingsDataStore.edit { prefs ->
             val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON]).toMutableList()
             val target = current.firstOrNull { it.id == themeId } ?: return@edit
             val copiedImg = ThemeImageStorage.copyImageForDuplicate(context, target.imagePath)
+            val uniqueName = ThemePresetCatalog.generateUniqueCopyName(target.name, current)
             val dup = target.copy(
                 id = "custom_${System.currentTimeMillis()}",
-                name = "${target.name} Copy",
+                name = uniqueName,
+                isPreset = false,
                 imagePath = copiedImg
             )
             current.add(0, dup)
             prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(current)
+            duplicated = dup
         }
+        return duplicated
     }
 
     suspend fun deleteCustomTheme(themeId: String) {
+        deleteCustomThemes(setOf(themeId))
+    }
+
+    suspend fun deleteCustomThemes(themeIds: Set<String>) {
+        if (themeIds.isEmpty()) return
         context.probhatSettingsDataStore.edit { prefs ->
             val current = ThemeCodec.decodeThemeList(prefs[Keys.SAVED_CUSTOM_THEMES_JSON])
-            val target = current.firstOrNull { it.id == themeId }
-            val remaining = current.filterNot { it.id == themeId }
+            val deleted = current.filter { it.id in themeIds }
+            val remaining = current.filterNot { it.id in themeIds }
             prefs[Keys.SAVED_CUSTOM_THEMES_JSON] = ThemeCodec.encodeThemeList(remaining)
-            if (prefs[Keys.ACTIVE_THEME_ID] == themeId) {
+            if (prefs[Keys.ACTIVE_THEME_ID] in themeIds) {
                 prefs[Keys.ACTIVE_THEME_ID] = ThemePresetCatalog.DEFAULT_PRESET_ID
             }
             val builderImg = ThemeCodec.decodeTheme(prefs[Keys.BUILDER_THEME_JSON])?.imagePath
@@ -550,7 +651,7 @@ class SettingsRepository(private val context: Context) {
                 remaining.mapNotNullTo(this) { it.imagePath }
                 if (!builderImg.isNullOrBlank()) add(builderImg)
             }
-            ThemeImageStorage.deleteImageIfUnreferenced(target?.imagePath, refs)
+            deleted.forEach { ThemeImageStorage.deleteImageIfUnreferenced(it.imagePath, refs) }
         }
     }
 
@@ -686,6 +787,8 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.VOICE_PARTIAL_RESULTS)
             prefs.remove(Keys.VOICE_INPUT_FEEDBACK)
             prefs.remove(Keys.SMART_PUNCTUATION_ENABLED)
+            prefs.remove(Keys.SMART_SPACE_ENABLED)
+            prefs.remove(Keys.SMART_SPACE_CLEAR_ENABLED)
             prefs.remove(Keys.AVAILABLE_LANGUAGE_ORDER)
             prefs.remove(Keys.DEVELOPER_DIAGNOSTIC_MODE)
         }

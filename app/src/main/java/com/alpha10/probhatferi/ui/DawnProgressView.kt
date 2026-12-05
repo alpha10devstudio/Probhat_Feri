@@ -85,6 +85,49 @@ class DawnProgressView @JvmOverloads constructor(
         }
     }
 
+    /**
+     * Updates the capsule fill directly at 60fps from a time-synchronized driver
+     * without cancelling active animations, guaranteeing monotonic progress.
+     */
+    fun setSmoothProgress(value: Float) {
+        val clamped = value.coerceIn(0f, 100f)
+        if (clamped < animatedProgress) return
+        progressAnimator?.cancel()
+        progressAnimator = null
+        animatedProgress = clamped
+        targetProgress = clamped.toInt()
+        invalidate()
+    }
+
+    fun animateToComplete(durationMs: Long = 240L, onCompleted: () -> Unit) {
+        progressAnimator?.cancel()
+        val startVal = animatedProgress.coerceIn(0f, 100f)
+        if (startVal >= 100f) {
+            animatedProgress = 100f
+            targetProgress = 100
+            invalidate()
+            onCompleted()
+            return
+        }
+        targetProgress = 100
+        progressAnimator = ValueAnimator.ofFloat(startVal, 100f).apply {
+            duration = durationMs.coerceAtLeast(80L)
+            interpolator = DecelerateInterpolator(1.4f)
+            var notified = false
+            addUpdateListener { anim ->
+                val v = anim.animatedValue as Float
+                animatedProgress = v
+                invalidate()
+                if (!notified && v >= 99.9f) {
+                    notified = true
+                    animatedProgress = 100f
+                    onCompleted()
+                }
+            }
+            start()
+        }
+    }
+
     override fun onDetachedFromWindow() {
         progressAnimator?.cancel()
         super.onDetachedFromWindow()

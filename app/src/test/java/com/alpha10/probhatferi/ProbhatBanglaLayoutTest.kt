@@ -1,5 +1,7 @@
 package com.alpha10.probhatferi
 
+import com.alpha10.probhatferi.clipboard.ClipboardRepository
+import com.alpha10.probhatferi.data.ClipboardEntry
 import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
@@ -206,8 +208,24 @@ class ProbhatBanglaLayoutTest {
 
         val default3d = ThemePresetCatalog.THREE_D_KEYS_THEME
         assertEquals("3D Keys", default3d.name)
+        assertTrue(default3d.isPreset)
         assertTrue(default3d.is3dKeys)
-        assertEquals(default3d, ThemePresetCatalog.resolveActiveTheme(ThemePresetCatalog.DEFAULT_3D_THEME_ID, listOf(default3d)))
+        assertTrue(ThemePresetCatalog.FEATURED_PRESETS.any { it.id == ThemePresetCatalog.DEFAULT_3D_THEME_ID })
+        assertTrue(ThemePresetCatalog.ALL_PRESETS.any { it.id == ThemePresetCatalog.DEFAULT_3D_THEME_ID })
+        assertEquals(default3d, ThemePresetCatalog.resolveActiveTheme(ThemePresetCatalog.DEFAULT_3D_THEME_ID, emptyList()))
+        assertEquals(default3d, ThemePresetCatalog.resolveActiveTheme(ThemePresetCatalog.LEGACY_3D_THEME_ID, emptyList()))
+    }
+
+    @Test
+    fun customThemeUniqueNamingAndCopySuffixWorkCorrectly() {
+        val existing = listOf(
+            CustomThemeConfig(id = "c1", name = "Padma"),
+            CustomThemeConfig(id = "c2", name = "Padma Copy")
+        )
+        assertTrue(ThemePresetCatalog.isDuplicateCustomName("padma", existing))
+        assertFalse(ThemePresetCatalog.isDuplicateCustomName("padma", existing, excludeThemeId = "c1"))
+        assertEquals("Padma Copy 2", ThemePresetCatalog.generateUniqueCopyName("Padma", existing))
+        assertEquals("Custom Theme 1", ThemePresetCatalog.generateDefaultUniqueName(existing))
     }
 
     @Test
@@ -215,6 +233,9 @@ class ProbhatBanglaLayoutTest {
         val defaults = KeyboardSettings()
         assertFalse(defaults.keypressSoundEnabled)
         assertFalse(defaults.hapticFeedbackEnabled)
+        assertTrue(defaults.smartSpaceEnabled)
+        assertTrue(defaults.smartSpaceClearEnabled)
+        assertEquals(1, defaults.clipboardAutoDeleteHours)
     }
 
     @Test
@@ -249,5 +270,48 @@ class ProbhatBanglaLayoutTest {
         assertEquals(0, InputConnectionHelper.computeTrailingSpaceStripCount("   ", "."))
         assertEquals(0, InputConnectionHelper.computeTrailingSpaceStripCount("line1\n  ", "!"))
         assertEquals(0, InputConnectionHelper.computeTrailingSpaceStripCount("আমি ", "ক"))
+    }
+
+    @Test
+    fun smartSpaceInsertsOnlyWhenNextWordStartsAndSkipsExceptions() {
+        assertTrue(InputConnectionHelper.shouldInsertSmartSpaceBefore("আমি।", "তুমি"))
+        assertTrue(InputConnectionHelper.shouldInsertSmartSpaceBefore("Hello,", "world"))
+        assertTrue(InputConnectionHelper.shouldInsertSmartSpaceBefore("Why?", "Because"))
+        assertFalse(InputConnectionHelper.shouldInsertSmartSpaceBefore("Hello.", "."))
+        assertFalse(InputConnectionHelper.shouldInsertSmartSpaceBefore("Hello.", " "))
+        assertFalse(InputConnectionHelper.shouldInsertSmartSpaceBefore("3.", "14"))
+        assertFalse(InputConnectionHelper.shouldInsertSmartSpaceBefore("10:", "30"))
+        assertFalse(InputConnectionHelper.shouldInsertSmartSpaceBefore("1,", "000"))
+        assertFalse(InputConnectionHelper.shouldInsertSmartSpaceBefore("www.", "google"))
+    }
+
+    @Test
+    fun smartSpaceClearCollapsesInterWordSpacesAndPreservesLineFormatting() {
+        assertEquals("আমি ভালো আছি", InputConnectionHelper.cleanInterWordSpaces("আমি   ভালো   আছি"))
+        assertEquals("Hello world", InputConnectionHelper.cleanInterWordSpaces("Hello    world"))
+        assertEquals("    indented line\n\n  next line", InputConnectionHelper.cleanInterWordSpaces("    indented   line\n\n  next    line"))
+        assertEquals(InputConnectionHelper.SpaceKeyAction.SKIP_DUPLICATE, InputConnectionHelper.evaluateInterWordSpaceOnSpaceKey("word "))
+        assertEquals(InputConnectionHelper.SpaceKeyAction.COLLAPSE_TO_ONE(2), InputConnectionHelper.evaluateInterWordSpaceOnSpaceKey("word   "))
+        assertEquals(InputConnectionHelper.SpaceKeyAction.COMMIT_SPACE, InputConnectionHelper.evaluateInterWordSpaceOnSpaceKey("line1\n  "))
+        assertEquals(2, InputConnectionHelper.computeSmartSpaceClearBeforeCursor("আমি   ", "তুমি"))
+        assertEquals(0, InputConnectionHelper.computeSmartSpaceClearBeforeCursor("  ", "আমি"))
+    }
+
+    @Test
+    fun clipboardAutoClearDeletesExpiredRecentItemsAndProtectsPinnedItems() {
+        val now = 1_000_000_000L
+        val entries = listOf(
+            ClipboardEntry(id = "pinned_old", text = "Keep forever", timestampMs = now - (30 * 24 * 3600_000L), isPinned = true),
+            ClipboardEntry(id = "recent_expired", text = "Expired", timestampMs = now - (2 * 3600_000L), isPinned = false),
+            ClipboardEntry(id = "recent_fresh", text = "Fresh", timestampMs = now - (30 * 60_000L), isPinned = false)
+        )
+        val after1h = ClipboardRepository.pruneExpiredEntries(entries, autoDeleteHours = 1, nowMs = now)
+        assertEquals(listOf("pinned_old", "recent_fresh"), after1h.map { it.id })
+
+        val after3h = ClipboardRepository.pruneExpiredEntries(entries, autoDeleteHours = 3, nowMs = now)
+        assertEquals(listOf("pinned_old", "recent_expired", "recent_fresh"), after3h.map { it.id })
+
+        val after12h = ClipboardRepository.pruneExpiredEntries(entries, autoDeleteHours = 12, nowMs = now)
+        assertEquals(3, after12h.size)
     }
 }

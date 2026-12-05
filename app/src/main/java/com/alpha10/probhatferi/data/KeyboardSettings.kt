@@ -15,6 +15,8 @@ data class KeyboardSettings(
     val previewBubbleEnabled: Boolean = true,
     val previewBubbleDurationMs: Int = DEFAULT_PREVIEW_DURATION_MS,
     val smartPunctuationEnabled: Boolean = true,
+    val smartSpaceEnabled: Boolean = true,
+    val smartSpaceClearEnabled: Boolean = true,
 
     // Voice Typing (Continuous Listening is always active while Mic session is ON)
     val voiceTypingEnabled: Boolean = true,
@@ -73,12 +75,13 @@ data class KeyboardSettings(
     // Clipboard
     val clipboardEnabled: Boolean = true,
     val clipboardHistoryLimit: Int = 20,
-    val clipboardAutoDeleteHours: Int = 0,
+    val clipboardAutoDeleteHours: Int = DEFAULT_CLIPBOARD_AUTO_DELETE_HOURS,
 
     // Advanced
     val developerDiagnosticMode: Boolean = false
 ) {
     companion object {
+        const val DEFAULT_CLIPBOARD_AUTO_DELETE_HOURS = 1
         const val DEFAULT_LONG_PRESS_DELAY_MS = 380
         const val MIN_LONG_PRESS_DELAY_MS = 150
         const val MAX_LONG_PRESS_DELAY_MS = 1000

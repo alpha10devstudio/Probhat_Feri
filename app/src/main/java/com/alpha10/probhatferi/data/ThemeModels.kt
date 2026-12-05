@@ -49,12 +49,13 @@ data class CustomThemeConfig(
 
 object ThemePresetCatalog {
     const val DEFAULT_PRESET_ID = "preset_probhat_default"
-    const val DEFAULT_3D_THEME_ID = "custom_default_3d_keys"
+    const val LEGACY_3D_THEME_ID = "custom_default_3d_keys"
+    const val DEFAULT_3D_THEME_ID = "preset_3d_keys"
 
     val THREE_D_KEYS_THEME = CustomThemeConfig(
         id = DEFAULT_3D_THEME_ID,
         name = "3D Keys",
-        isPreset = false,
+        isPreset = true,
         is3dKeys = true,
         kbBgHex = "#1A202C",
         keyBgHex = "#374151",
@@ -93,6 +94,7 @@ object ThemePresetCatalog {
             mutedHex = "#475569",
             accentHex = "#1A73E8"
         ),
+        THREE_D_KEYS_THEME,
         CustomThemeConfig(
             id = "preset_forest",
             name = "Forest",
@@ -105,19 +107,6 @@ object ThemePresetCatalog {
             enterBgHex = "#10B981",
             mutedHex = "#A7F3D0",
             accentHex = "#34D399"
-        ),
-        CustomThemeConfig(
-            id = "preset_lavender",
-            name = "Lavender",
-            isPreset = true,
-            kbBgHex = "#F3E8FF",
-            keyBgHex = "#FFFFFF",
-            keyTextHex = "#3B0764",
-            specialKeyHex = "#E9D5FF",
-            borderHex = "#D8B4FE",
-            enterBgHex = "#7E22CE",
-            mutedHex = "#6B21A8",
-            accentHex = "#9333EA"
         )
     )
 
@@ -136,6 +125,19 @@ object ThemePresetCatalog {
             accentHex = "#22C3E6"
         )
     ) + FEATURED_PRESETS + listOf(
+        CustomThemeConfig(
+            id = "preset_lavender",
+            name = "Lavender",
+            isPreset = true,
+            kbBgHex = "#F3E8FF",
+            keyBgHex = "#FFFFFF",
+            keyTextHex = "#3B0764",
+            specialKeyHex = "#E9D5FF",
+            borderHex = "#D8B4FE",
+            enterBgHex = "#7E22CE",
+            mutedHex = "#6B21A8",
+            accentHex = "#9333EA"
+        ),
         CustomThemeConfig(
             id = "preset_midnight_amoled",
             name = "Midnight AMOLED",
@@ -182,6 +184,9 @@ object ThemePresetCatalog {
         savedCustomThemes: List<CustomThemeConfig>
     ): CustomThemeConfig? {
         if (activeThemeId == DEFAULT_PRESET_ID) return null
+        if (activeThemeId == LEGACY_3D_THEME_ID || activeThemeId == DEFAULT_3D_THEME_ID) {
+            return THREE_D_KEYS_THEME
+        }
         return savedCustomThemes.firstOrNull { it.id == activeThemeId }
             ?: ALL_PRESETS.firstOrNull { it.id == activeThemeId && it.id != DEFAULT_PRESET_ID }
     }
@@ -191,9 +196,51 @@ object ThemePresetCatalog {
         savedCustomThemes: List<CustomThemeConfig>
     ): String {
         if (activeThemeId == DEFAULT_PRESET_ID) return "Default"
+        if (activeThemeId == LEGACY_3D_THEME_ID || activeThemeId == DEFAULT_3D_THEME_ID) {
+            return THREE_D_KEYS_THEME.name
+        }
         return savedCustomThemes.firstOrNull { it.id == activeThemeId }?.name
             ?: ALL_PRESETS.firstOrNull { it.id == activeThemeId }?.name
             ?: "Default"
+    }
+
+    fun isDuplicateCustomName(
+        candidate: String,
+        existingThemes: List<CustomThemeConfig>,
+        excludeThemeId: String? = null
+    ): Boolean {
+        val normalized = candidate.trim()
+        if (normalized.isEmpty()) return false
+        return existingThemes.any {
+            it.id != excludeThemeId && it.name.trim().equals(normalized, ignoreCase = true)
+        }
+    }
+
+    fun generateDefaultUniqueName(
+        existingThemes: List<CustomThemeConfig>,
+        base: String = "Custom Theme"
+    ): String {
+        var idx = 1
+        while (true) {
+            val candidate = "$base $idx"
+            if (!isDuplicateCustomName(candidate, existingThemes)) return candidate
+            idx++
+        }
+    }
+
+    fun generateUniqueCopyName(
+        sourceName: String,
+        existingThemes: List<CustomThemeConfig>
+    ): String {
+        val cleanBase = sourceName.trim().ifEmpty { "Custom Theme" }
+        val firstTry = "$cleanBase Copy"
+        if (!isDuplicateCustomName(firstTry, existingThemes)) return firstTry
+        var idx = 2
+        while (true) {
+            val candidate = "$cleanBase Copy $idx"
+            if (!isDuplicateCustomName(candidate, existingThemes)) return candidate
+            idx++
+        }
     }
 }
 

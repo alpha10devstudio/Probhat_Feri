@@ -188,6 +188,24 @@
                     android:textSize="14sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSmartSpace"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:tag="smart space auto space বিরামচিহ্ন"
+                    android:text="@string/setting_smart_space"
+                    android:textColor="@color/app_text_primary"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSmartSpaceClear"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:tag="smart space clear collapse duplicate extra"
+                    android:text="@string/setting_smart_space_clear"
+                    android:textColor="@color/app_text_primary"
+                    android:textSize="14sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchDirectShiftLongPress"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

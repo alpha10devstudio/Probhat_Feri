@@ -97,6 +97,10 @@
     <string name="setting_preview_duration_hint">Milliseconds (50 – 800)</string>
     <string name="setting_smart_punctuation">Smart Punctuation</string>
     <string name="setting_smart_punctuation_sub">বিরাম চিহ্ন শব্দের শেষে ঘেষে বসবে</string>
+    <string name="setting_smart_space">Smart Space</string>
+    <string name="setting_smart_space_sub">বিরাম চিহ্নের পরের শব্দের প্রথম অক্ষর লিখলে স্বয়ংক্রিয় একটি স্পেস বসবে</string>
+    <string name="setting_smart_space_clear">Smart Space Clear</string>
+    <string name="setting_smart_space_clear_sub">শব্দের মাঝে একাধিক স্পেস থাকলে একটি স্পেস রেখে বাকিগুলো সরাবে</string>
 
     <string name="setting_voice_enabled">Voice Typing Enabled</string>
     <string name="setting_voice_continuous_note">Continuous Listening: Mic বন্ধ না করা পর্যন্ত চালু থাকবে</string>
@@ -171,7 +175,7 @@
     <string name="themes_page_sub">আপনার কিবোর্ডকে সাজিয়ে তুলুন নিজের পছন্দমতো।</string>
     <string name="tab_my_themes">My Themes</string>
     <string name="tab_custom_builder">Custom Builder</string>
-    <string name="theme_library_title">Theme Library</string>
+    <string name="theme_library_title">My Theme Library</string>
     <string name="theme_library_sub">প্রস্তুত করা থিম থেকে পছন্দ করুন।</string>
     <string name="view_all_themes">View All →</string>
     <string name="view_featured_themes">Featured</string>
@@ -179,6 +183,8 @@
 
     <string name="custom_builder_title">Custom Theme Builder</string>
     <string name="custom_builder_sub">শূন্য থেকে নিজের কিবোর্ড থিম তৈরি করুন।</string>
+    <string name="theme_editing_label">Editing Custom Theme: %1$s</string>
+    <string name="btn_cancel_edit">Cancel Edit</string>
     <string name="upload_bg_title">Upload Background Image</string>
     <string name="upload_bg_sub">Gallery থেকে নিজের পছন্দের ছবি নির্বাচন করুন।</string>
     <string name="btn_choose_image">Choose Image</string>
@@ -200,8 +206,13 @@
     <string name="save_theme_title">Save Your Theme</string>
     <string name="save_theme_hint">My Custom Theme</string>
     <string name="btn_save_theme">Save Theme</string>
-    <string name="saved_themes_title">My Saved Themes</string>
-    <string name="saved_themes_empty">আপনার তৈরি করা থিমগুলো এখানে সংরক্ষিত থাকবে। Apply, Rename, Duplicate ও Delete করার সুবিধা থাকবে।</string>
+    <string name="btn_update_theme">Update Theme</string>
+    <string name="msg_duplicate_theme_name">এই নামে একটি Custom Theme আগে থেকেই আছে। আলাদা নাম দিন।</string>
+    <string name="saved_themes_title">Custom Themes</string>
+    <string name="btn_select_themes">Select</string>
+    <string name="btn_cancel_select">Done</string>
+    <string name="btn_delete_selected">Delete Selected</string>
+    <string name="saved_themes_empty">আপনার তৈরি করা থিমগুলো এখানে সংরক্ষিত থাকবে। Apply, Edit, Rename, Duplicate ও Delete করার সুবিধা থাকবে।</string>
 
     <!-- More Page -->
     <string name="more_page_title">More Settings</string>
@@ -223,6 +234,8 @@
     <string name="setting_clip_autodelete">Auto Clear Duration</string>
     <string name="clip_autodelete_never">Never</string>
     <string name="clip_autodelete_1h">After 1 Hour</string>
+    <string name="clip_autodelete_3h">After 3 Hours</string>
+    <string name="clip_autodelete_12h">After 12 Hours</string>
     <string name="clip_autodelete_24h">After 24 Hours</string>
     <string name="clip_autodelete_7d">After 7 Days</string>
 
@@ -264,6 +277,17 @@
     <string name="toolbar_reset_keyboard">Return to Main Keyboard</string>
 
     <string name="clipboard_empty">ক্লিপবোর্ড ইতিহাস খালি। টেক্সট কপি করলে এখানে জমা হবে।</string>
+    <string name="clipboard_clear_label">Clear</string>
+    <string name="clipboard_tab_pinned">Pinned</string>
+    <string name="clipboard_tab_recent">Recent</string>
+    <string name="clipboard_pinned_empty">কোনো Pinned আইটেম নেই। Recent থেকে Pin আইকনে ট্যাপ করে সংরক্ষণ করুন।</string>
+    <string name="clipboard_recent_empty">Recent ক্লিপবোর্ড খালি। টেক্সট কপি করলে এখানে জমা হবে।</string>
+    <string name="clipboard_confirm_clear_title">Clear Recent Clipboard?</string>
+    <string name="clipboard_confirm_clear_msg">%1$dটি Recent আইটেম মুছে ফেলা হবে। Pinned আইটেমগুলো সুরক্ষিত থাকবে।</string>
+    <string name="clipboard_confirm_delete_title">Delete Clipboard Item?</string>
+    <string name="clipboard_confirm_delete_msg">\"%1$s\" মুছে ফেলা হবে?</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_delete">Delete</string>
     <string name="clipboard_disabled_msg">Settings-এ Clipboard বন্ধ করা আছে। More → Clipboard থেকে চালু করুন।</string>
     <string name="clipboard_sensitive_hidden">নিরাপত্তার কারণে পাসওয়ার্ড ফিল্ডে ক্লিপবোর্ড প্রদর্শিত হচ্ছে না।</string>
     <string name="recent_symbols_empty">এখনও কোনো চিহ্ন ব্যবহার করা হয়নি। অন্য ক্যাটাগরি থেকে চিহ্ন টাইপ করুন।</string>

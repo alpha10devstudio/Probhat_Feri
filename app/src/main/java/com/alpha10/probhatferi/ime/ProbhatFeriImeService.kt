@@ -84,10 +84,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 val voiceDisabledNow = currentSettings.voiceTypingEnabled && !settings.voiceTypingEnabled
+                val autoDeleteChanged = currentSettings.clipboardAutoDeleteHours != settings.clipboardAutoDeleteHours
                 currentSettings = settings
                 binding?.probhatKeyboardView?.updateSettings(settings, isSystemDarkMode())
                 if (voiceDisabledNow && isVoiceSessionActive) {
                     stopVoiceSession(clearStatus = true)
+                }
+                if (autoDeleteChanged && settings.clipboardAutoDeleteHours > 0) {
+                    clipboardRepository.pruneExpiredNow(settings.clipboardAutoDeleteHours)
                 }
                 refreshSuggestions()
             }
@@ -114,6 +118,9 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        if (!restarting) {
+            inputHelper.resetSessionState()
+        }
         editorProfile = inputHelper.inspectEditor(attribute)
     }
 
@@ -134,6 +141,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onFinishInput() {
         super.onFinishInput()
+        inputHelper.resetSessionState()
         stopVoiceSession(clearStatus = true)
         binding?.probhatKeyboardView?.dismissPopups()
     }
@@ -354,7 +362,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onEditingAction(action: EditingAction) {
         val fallbackPaste = if (editorProfile.isPassword) null else latestClipboardItems.firstOrNull()?.text
-        inputHelper.performEditingAction(currentInputConnection, action, fallbackPaste)
+        inputHelper.performEditingAction(
+            ic = currentInputConnection,
+            action = action,
+            pasteFallbackText = fallbackPaste,
+            settings = currentSettings,
+            profile = editorProfile
+        )
         if ((action == EditingAction.COPY || action == EditingAction.CUT) && !editorProfile.isPassword) {
             captureClipboardChange()
         }
@@ -363,7 +377,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onPasteClipboardItem(entry: ClipboardEntry) {
         if (editorProfile.isPassword) return
-        inputHelper.commitText(currentInputConnection, entry.text)
+        inputHelper.commitPastedText(currentInputConnection, entry.text, currentSettings, editorProfile)
         refreshSuggestions()
     }
 
@@ -382,6 +396,12 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     override fun onClearUnpinnedClipboard() {
         serviceScope.launch {
             clipboardRepository.clearUnpinned()
+        }
+    }
+
+    override fun onClipboardOpened() {
+        serviceScope.launch {
+            clipboardRepository.pruneExpiredNow(currentSettings.clipboardAutoDeleteHours)
         }
     }
 
@@ -548,7 +568,12 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                         ?.trim()
                     if (!spoken.isNullOrEmpty()) {
                         hasCommittedUtterance = true
-                        currentInputConnection?.commitText("$spoken ", 1)
+                        inputHelper.commitPastedText(
+                            currentInputConnection,
+                            "$spoken ",
+                            currentSettings,
+                            editorProfile
+                        )
                         hasPartialComposing = false
                         refreshSuggestions()
                     } else if (hasPartialComposing) {

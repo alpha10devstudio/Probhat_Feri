@@ -36,30 +36,29 @@ class ClipboardRepository(private val context: Context) {
         }
 
     suspend fun addClip(text: String, maxLimit: Int, autoDeleteHours: Int) {
-        val trimmed = text
-        if (trimmed.isBlank()) return
+        if (text.isBlank()) return
         val now = System.currentTimeMillis()
         context.clipboardDataStore.edit { prefs ->
-            val current = pruneExpired(decodeEntries(prefs[Keys.ENTRIES_JSON]), autoDeleteHours, now)
+            val current = pruneExpiredEntries(decodeEntries(prefs[Keys.ENTRIES_JSON]), autoDeleteHours, now)
                 .toMutableList()
 
-            val existing = current.firstOrNull { it.text == trimmed }
+            val existing = current.firstOrNull { it.text == text }
             val pinnedState = existing?.isPinned ?: false
-            current.removeAll { it.text == trimmed }
+            current.removeAll { it.text == text }
             current.add(
                 0,
                 ClipboardEntry(
                     id = existing?.id ?: UUID.randomUUID().toString(),
-                    text = trimmed,
+                    text = text,
                     timestampMs = now,
                     isPinned = pinnedState
                 )
             )
 
+            // Pinned items are strictly preserved forever until unpinned; maxLimit caps Recent items.
             val pinned = current.filter { it.isPinned }
             val unpinned = current.filter { !it.isPinned }
-            val remainingCapacity = (maxLimit - pinned.size).coerceAtLeast(0)
-            val result = pinned + unpinned.take(remainingCapacity)
+            val result = pinned + unpinned.take(maxLimit.coerceAtLeast(1))
             prefs[Keys.ENTRIES_JSON] = encodeEntries(result)
         }
     }
@@ -73,9 +72,14 @@ class ClipboardRepository(private val context: Context) {
         }
     }
 
+    /**
+     * Deletes a single Recent (unpinned) clipboard item.
+     * Pinned items are strictly protected and cannot be deleted while pinned.
+     */
     suspend fun deleteItem(id: String) {
         context.clipboardDataStore.edit { prefs ->
-            val updated = decodeEntries(prefs[Keys.ENTRIES_JSON]).filterNot { it.id == id }
+            val updated = decodeEntries(prefs[Keys.ENTRIES_JSON])
+                .filterNot { it.id == id && !it.isPinned }
             prefs[Keys.ENTRIES_JSON] = encodeEntries(updated)
         }
     }
@@ -91,19 +95,9 @@ class ClipboardRepository(private val context: Context) {
         if (autoDeleteHours <= 0) return
         val now = System.currentTimeMillis()
         context.clipboardDataStore.edit { prefs ->
-            val cleaned = pruneExpired(decodeEntries(prefs[Keys.ENTRIES_JSON]), autoDeleteHours, now)
+            val cleaned = pruneExpiredEntries(decodeEntries(prefs[Keys.ENTRIES_JSON]), autoDeleteHours, now)
             prefs[Keys.ENTRIES_JSON] = encodeEntries(cleaned)
         }
-    }
-
-    private fun pruneExpired(
-        items: List<ClipboardEntry>,
-        autoDeleteHours: Int,
-        nowMs: Long
-    ): List<ClipboardEntry> {
-        if (autoDeleteHours <= 0) return items
-        val maxAgeMs = autoDeleteHours * 3600_000L
-        return items.filter { it.isPinned || (nowMs - it.timestampMs) <= maxAgeMs }
     }
 
     private fun decodeEntries(raw: String?): List<ClipboardEntry> {
@@ -136,5 +130,17 @@ class ClipboardRepository(private val context: Context) {
             })
         }
         return arr.toString()
+    }
+
+    companion object {
+        fun pruneExpiredEntries(
+            items: List<ClipboardEntry>,
+            autoDeleteHours: Int,
+            nowMs: Long
+        ): List<ClipboardEntry> {
+            if (autoDeleteHours <= 0) return items
+            val maxAgeMs = autoDeleteHours.toLong() * 3600_000L
+            return items.filter { it.isPinned || (nowMs - it.timestampMs) <= maxAgeMs }
+        }
     }
 }

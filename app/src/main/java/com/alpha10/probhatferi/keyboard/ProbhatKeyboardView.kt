@@ -80,6 +80,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         fun onTogglePinClipboardItem(entry: ClipboardEntry)
         fun onDeleteClipboardItem(entry: ClipboardEntry)
         fun onClearUnpinnedClipboard()
+        fun onClipboardOpened()
     }
 
     private data class ThemeColors(
@@ -108,6 +109,21 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var activeEmojiCategoryIndex: Int = 1 // Smileys by default
     private var isSystemDark: Boolean = true
     private var isSensitiveField: Boolean = false
+
+    private enum class ClipboardTab {
+        PINNED,
+        RECENT
+    }
+
+    private data class KeyboardConfirmState(
+        val title: String,
+        val message: String,
+        val positiveLabel: String,
+        val onConfirm: () -> Unit
+    )
+
+    private var activeClipboardTab: ClipboardTab = ClipboardTab.RECENT
+    private var pendingConfirmation: KeyboardConfirmState? = null
 
     private var suggestions: List<String> = emptyList()
     private var clipboardEntries: List<ClipboardEntry> = emptyList()
@@ -295,6 +311,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         activePopup = null
         dismissPreviewBubble()
+        if (pendingConfirmation != null && displayMode != DisplayPanelMode.CLIPBOARD) {
+            pendingConfirmation = null
+        }
     }
 
     private fun dismissPreviewBubble() {
@@ -752,10 +771,13 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 context.getString(R.string.toolbar_clipboard),
                 (activeHighlight == ToolbarHighlight.CLIPBOARD) to {
                     cancelVoiceIfActive()
-                    displayMode = if (displayMode == DisplayPanelMode.CLIPBOARD) {
-                        DisplayPanelMode.NORMAL
+                    pendingConfirmation = null
+                    if (displayMode == DisplayPanelMode.CLIPBOARD) {
+                        displayMode = DisplayPanelMode.NORMAL
                     } else {
-                        DisplayPanelMode.CLIPBOARD
+                        activeClipboardTab = ClipboardTab.RECENT
+                        displayMode = DisplayPanelMode.CLIPBOARD
+                        listener?.onClipboardOpened()
                     }
                     activeSymbolCategory = SymbolCategory.GENERAL
                     render()
@@ -814,6 +836,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     private fun renderDisplayArea(colors: ThemeColors) {
         dismissPopups()
+        if (displayMode != DisplayPanelMode.CLIPBOARD) {
+            pendingConfirmation = null
+        }
         displayAreaContainer.removeAllViews()
 
         when (displayMode) {
@@ -825,7 +850,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     renderCategorySymbolPanel(colors)
                 }
             }
-            DisplayPanelMode.CLIPBOARD -> renderClipboardPanel(colors)
+            DisplayPanelMode.CLIPBOARD -> {
+                renderClipboardPanel(colors)
+                pendingConfirmation?.let { renderClipboardConfirmOverlay(it, colors) }
+            }
             DisplayPanelMode.EMOJI -> renderEmojiPanel(colors)
             DisplayPanelMode.EDITING -> renderEditingPanel(colors)
         }
@@ -1160,49 +1188,115 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         val spacingPx = dp(settings.keySpacingDp)
 
+        val pinnedEntries = clipboardEntries.filter { it.isPinned }
+        val recentEntries = clipboardEntries.filter { !it.isPinned }
+
+        // Header Bar: Clear on the LEFT, Pinned & Recent tabs on the RIGHT (Recent default)
         val header = LinearLayout(context).apply {
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        header.addView(
-            buildPanelNavButton(
-                label = if (language == KeyboardLanguage.BENGALI) "কখ" else "ABC",
-                colors = colors,
-                onClick = {
-                    displayMode = DisplayPanelMode.NORMAL
-                    render()
+
+        val canClearRecent = settings.clipboardEnabled && !isSensitiveField && recentEntries.isNotEmpty()
+        val clearBtn = TextView(context).apply {
+            text = context.getString(R.string.clipboard_clear_label)
+            setTextColor(if (canClearRecent) Color.parseColor("#EF4444") else colors.muted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            alpha = if (canClearRecent) 1f else 0.5f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            background = roundedDrawable(colors.keyBg, 7)
+            isEnabled = canClearRecent
+            setOnClickListener {
+                if (!canClearRecent) return@setOnClickListener
+                performKeyFeedback(this)
+                pendingConfirmation = KeyboardConfirmState(
+                    title = context.getString(R.string.clipboard_confirm_clear_title),
+                    message = context.getString(R.string.clipboard_confirm_clear_msg, recentEntries.size),
+                    positiveLabel = context.getString(R.string.clipboard_clear_label)
+                ) {
+                    listener?.onClearUnpinnedClipboard()
                 }
-            ),
+                renderDisplayArea(resolveColors())
+            }
+        }
+        header.addView(clearBtn, LayoutParams(LayoutParams.WRAP_CONTENT, dp(32)))
+
+        header.addView(View(context), LayoutParams(0, 1, 1f))
+
+        fun buildClipboardTabButton(
+            label: String,
+            selected: Boolean,
+            onClickTab: () -> Unit
+        ): TextView {
+            return TextView(context).apply {
+                text = label
+                setTextColor(if (selected) Color.WHITE else colors.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                gravity = Gravity.CENTER
+                setPadding(dp(12), dp(4), dp(12), dp(4))
+                background = roundedDrawable(
+                    if (selected) colors.activeBlue else colors.specialBg,
+                    7
+                )
+                setOnClickListener {
+                    performKeyFeedback(this)
+                    onClickTab()
+                }
+            }
+        }
+
+        val pinnedLabel = if (pinnedEntries.isNotEmpty()) {
+            "${context.getString(R.string.clipboard_tab_pinned)} (${pinnedEntries.size})"
+        } else {
+            context.getString(R.string.clipboard_tab_pinned)
+        }
+        val recentLabel = if (recentEntries.isNotEmpty()) {
+            "${context.getString(R.string.clipboard_tab_recent)} (${recentEntries.size})"
+        } else {
+            context.getString(R.string.clipboard_tab_recent)
+        }
+
+        header.addView(
+            buildClipboardTabButton(
+                label = pinnedLabel,
+                selected = activeClipboardTab == ClipboardTab.PINNED
+            ) {
+                if (activeClipboardTab != ClipboardTab.PINNED) {
+                    activeClipboardTab = ClipboardTab.PINNED
+                    pendingConfirmation = null
+                    renderDisplayArea(resolveColors())
+                }
+            },
             LayoutParams(LayoutParams.WRAP_CONTENT, dp(32)).apply { marginEnd = dp(6) }
         )
+
         header.addView(
-            buildPanelNavButton(
-                label = "Editing",
-                colors = colors,
-                onClick = {
-                    displayMode = DisplayPanelMode.EDITING
-                    render()
+            buildClipboardTabButton(
+                label = recentLabel,
+                selected = activeClipboardTab == ClipboardTab.RECENT
+            ) {
+                if (activeClipboardTab != ClipboardTab.RECENT) {
+                    activeClipboardTab = ClipboardTab.RECENT
+                    pendingConfirmation = null
+                    renderDisplayArea(resolveColors())
                 }
-            ),
+            },
             LayoutParams(LayoutParams.WRAP_CONTENT, dp(32))
         )
-        header.addView(View(context), LayoutParams(0, 1, 1f))
-        if (!isSensitiveField && clipboardEntries.any { !it.isPinned }) {
-            header.addView(
-                buildPanelNavButton(
-                    label = "Clear",
-                    colors = colors,
-                    onClick = { listener?.onClearUnpinnedClipboard() }
-                ),
-                LayoutParams(LayoutParams.WRAP_CONTENT, dp(32))
-            )
-        }
+
         root.addView(header, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = spacingPx
         })
 
         val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = true }
         val list = LinearLayout(context).apply { orientation = VERTICAL }
+
+        val visibleEntries = if (activeClipboardTab == ClipboardTab.PINNED) {
+            pinnedEntries
+        } else {
+            recentEntries
+        }
 
         when {
             !settings.clipboardEnabled -> {
@@ -1211,11 +1305,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             isSensitiveField -> {
                 list.addView(buildEmptyMessage(context.getString(R.string.clipboard_sensitive_hidden), colors))
             }
-            clipboardEntries.isEmpty() -> {
-                list.addView(buildEmptyMessage(context.getString(R.string.clipboard_empty), colors))
+            visibleEntries.isEmpty() -> {
+                val emptyRes = if (activeClipboardTab == ClipboardTab.PINNED) {
+                    R.string.clipboard_pinned_empty
+                } else {
+                    R.string.clipboard_recent_empty
+                }
+                list.addView(buildEmptyMessage(context.getString(emptyRes), colors))
             }
             else -> {
-                clipboardEntries.forEachIndexed { idx, entry ->
+                visibleEntries.forEachIndexed { idx, entry ->
                     val card = LinearLayout(context).apply {
                         orientation = HORIZONTAL
                         gravity = Gravity.CENTER_VERTICAL
@@ -1245,25 +1344,39 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     pinBtn.addView(ImageView(context).apply {
                         setImageResource(if (entry.isPinned) R.drawable.ic_pinned else R.drawable.ic_pin)
                         setColorFilter(if (entry.isPinned) colors.accent else colors.muted)
-                        contentDescription = if (entry.isPinned) "Pinned" else "Pin"
+                        contentDescription = if (entry.isPinned) "Unpin" else "Pin"
                     }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
                     card.addView(pinBtn, LayoutParams(dp(34), dp(34)))
 
-                    val delBtn = FrameLayout(context).apply {
-                        setPadding(dp(6), dp(4), dp(6), dp(4))
-                        setOnClickListener {
-                            performKeyFeedback(this)
-                            listener?.onDeleteClipboardItem(entry)
+                    // Pinned items are protected from deletion until explicitly unpinned.
+                    if (!entry.isPinned) {
+                        val delBtn = FrameLayout(context).apply {
+                            setPadding(dp(6), dp(4), dp(6), dp(4))
+                            setOnClickListener {
+                                performKeyFeedback(this)
+                                val snippet = entry.text.trim().replace("\n", " ").let {
+                                    if (it.length > 48) it.take(48) + "…" else it
+                                }
+                                pendingConfirmation = KeyboardConfirmState(
+                                    title = context.getString(R.string.clipboard_confirm_delete_title),
+                                    message = context.getString(R.string.clipboard_confirm_delete_msg, snippet),
+                                    positiveLabel = context.getString(R.string.action_delete)
+                                ) {
+                                    listener?.onDeleteClipboardItem(entry)
+                                }
+                                renderDisplayArea(resolveColors())
+                            }
                         }
+                        delBtn.addView(ImageView(context).apply {
+                            setImageResource(R.drawable.ic_delete)
+                            setColorFilter(colors.muted)
+                            contentDescription = "Delete"
+                        }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+                        card.addView(delBtn, LayoutParams(dp(34), dp(34)))
                     }
-                    delBtn.addView(ImageView(context).apply {
-                        setImageResource(R.drawable.ic_delete)
-                        setColorFilter(colors.muted)
-                    }, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
-                    card.addView(delBtn, LayoutParams(dp(34), dp(34)))
 
                     list.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                        if (idx < clipboardEntries.lastIndex) bottomMargin = dp(4)
+                        if (idx < visibleEntries.lastIndex) bottomMargin = dp(4)
                     })
                 }
             }
@@ -1272,6 +1385,101 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         scroll.addView(list)
         root.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f))
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun renderClipboardConfirmOverlay(
+        confirm: KeyboardConfirmState,
+        colors: ThemeColors
+    ) {
+        val scrim = FrameLayout(context).apply {
+            setBackgroundColor(Color.argb(175, 0, 0, 0))
+            isClickable = true
+            isFocusable = true
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+            setOnClickListener {
+                pendingConfirmation = null
+                renderDisplayArea(resolveColors())
+            }
+        }
+
+        val card = LinearLayout(context).apply {
+            orientation = VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(12))
+            isClickable = true
+            background = GradientDrawable().apply {
+                setColor(colors.keyBg)
+                cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), colors.borderColor)
+            }
+        }
+
+        card.addView(TextView(context).apply {
+            text = confirm.title
+            setTextColor(colors.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+        })
+
+        card.addView(TextView(context).apply {
+            text = confirm.message
+            setTextColor(colors.muted)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(0, dp(6), 0, dp(12))
+        })
+
+        val buttonRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.END
+        }
+
+        val cancelBtn = TextView(context).apply {
+            text = context.getString(R.string.action_cancel)
+            setTextColor(colors.text)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = roundedDrawable(colors.specialBg, 8)
+            setOnClickListener {
+                performKeyFeedback(this)
+                pendingConfirmation = null
+                renderDisplayArea(resolveColors())
+            }
+        }
+        buttonRow.addView(cancelBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
+            marginEnd = dp(8)
+        })
+
+        val confirmBtn = TextView(context).apply {
+            text = confirm.positiveLabel
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(dp(16), dp(7), dp(16), dp(7))
+            background = roundedDrawable(Color.parseColor("#DC2626"), 8)
+            setOnClickListener {
+                performKeyFeedback(this)
+                pendingConfirmation = null
+                confirm.onConfirm()
+                renderDisplayArea(resolveColors())
+            }
+        }
+        buttonRow.addView(confirmBtn, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT))
+
+        card.addView(buttonRow, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+        scrim.addView(
+            card,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.CENTER
+            )
+        )
+        displayAreaContainer.addView(
+            scrim,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
     }
 
     private fun renderEmojiPanel(colors: ThemeColors) {

@@ -116,6 +116,7 @@ object ThemeDialogs {
     fun showRenameDialog(
         context: Context,
         currentName: String,
+        isDuplicate: (String) -> Boolean = { false },
         onRenamed: (String) -> Unit
     ) {
         val wrapper = LinearLayout(context).apply {
@@ -126,18 +127,35 @@ object ThemeDialogs {
             setText(currentName)
             setSelection(currentName.length)
             hint = "Theme Name"
+            setSingleLine(true)
         }
         wrapper.addView(input)
 
-        MaterialAlertDialogBuilder(context)
+        val dialog = MaterialAlertDialogBuilder(context)
             .setTitle("Rename Custom Theme")
             .setView(wrapper)
             .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
+            .setPositiveButton("Save", null)
+            .create()
+
+        dialog.setOnShowListener {
+            dialog.getButton(DialogInterface.BUTTON_POSITIVE)?.setOnClickListener {
                 val next = input.text?.toString()?.trim().orEmpty()
-                if (next.isNotEmpty()) onRenamed(next)
+                when {
+                    next.isEmpty() -> {
+                        input.error = "Theme-এর একটি নাম লিখুন"
+                    }
+                    isDuplicate(next) -> {
+                        input.error = "এই নামে একটি Custom Theme আগে থেকেই আছে"
+                    }
+                    else -> {
+                        dialog.dismiss()
+                        onRenamed(next)
+                    }
+                }
             }
-            .show()
+        }
+        dialog.show()
     }
 
     fun showFontWeightPicker(
