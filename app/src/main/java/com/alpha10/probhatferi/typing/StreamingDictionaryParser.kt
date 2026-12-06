@@ -23,7 +23,7 @@ internal object StreamingDictionaryParser {
         val reader = Cursor(BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), 8192))
         val result = HashSet<String>(96)
         reader.skipWhitespace()
-        if (reader.peek() != '{') return emptySet()
+        if (reader.peek() != '{'.code) return emptySet()
         reader.readChar() // '{'
         while (true) {
             reader.skipWhitespace()
