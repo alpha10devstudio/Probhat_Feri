@@ -19,9 +19,11 @@ import android.util.StateSet
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import android.widget.GridLayout
 import android.widget.HorizontalScrollView
@@ -106,6 +108,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private val localPreferredVariants = HashMap<String, String>()
     private var symbolLoadGeneration: Int = 0
     private var emojiLoadGeneration: Int = 0
+    private var lastSymbolTabScrollX: Int = 0
+    private var animateSymbolTabScroll: Boolean = false
+    private var symbolTabScrollView: HorizontalScrollView? = null
+    private var lastEmojiTabScrollX: Int = 0
+    private var animateEmojiTabScroll: Boolean = false
 
     private enum class ClipboardTab {
         PINNED,
@@ -251,6 +258,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 displayMode = DisplayPanelMode.NORMAL
                 activeSymbolCategory = SymbolCategory.GENERAL
                 generalSymbolGridMode = false
+                lastSymbolTabScrollX = 0
+                animateSymbolTabScroll = false
+                symbolTabScrollView = null
             }
             render()
         }
@@ -339,6 +349,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         displayMode = DisplayPanelMode.NORMAL
         activeSymbolCategory = SymbolCategory.GENERAL
         generalSymbolGridMode = false
+        lastSymbolTabScrollX = 0
+        animateSymbolTabScroll = false
+        symbolTabScrollView = null
+        lastEmojiTabScrollX = 0
+        animateEmojiTabScroll = false
         shiftState = ShiftState.OFF
         pendingConfirmation = null
         isEditingSelectActive = false
@@ -458,6 +473,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         contextRowContainer.setPadding(dp(4), dp(2), dp(4), dp(2))
 
         if (isVoiceListening || !voiceStatusMessage.isNullOrEmpty()) {
+            symbolTabScrollView = null
             renderVoiceStatusInContextRow(colors)
             return
         }
@@ -465,6 +481,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         if (displayMode == DisplayPanelMode.SYMBOL) {
             renderSymbolCategoryTabs(colors)
         } else {
+            symbolTabScrollView = null
             renderSuggestionRow(colors)
         }
     }
@@ -621,6 +638,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             orientation = HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
+        var selectedTabView: View? = null
 
         SymbolLayout.CATEGORY_ORDER.forEachIndexed { idx, category ->
             val selected = category == activeSymbolCategory
@@ -643,6 +661,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 setOnClickListener {
                     performKeyFeedback(this)
                     if (activeSymbolCategory != category) {
+                        lastSymbolTabScrollX = scroll.scrollX
+                        animateSymbolTabScroll = true
                         activeSymbolCategory = category
                         generalSymbolGridMode = false
                         shiftState = ShiftState.OFF
@@ -650,6 +670,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         renderDisplayArea(colors)
                     }
                 }
+            }
+            if (selected) {
+                selectedTabView = tab
             }
             row.addView(
                 tab,
@@ -660,7 +683,17 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
 
         scroll.addView(row)
+        symbolTabScrollView = scroll
         contextRowContainer.addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        scrollTabIntoSmartCenter(
+            scrollView = scroll,
+            tabView = selectedTabView,
+            previousScrollX = lastSymbolTabScrollX,
+            animate = animateSymbolTabScroll
+        ) { targetX ->
+            lastSymbolTabScrollX = targetX
+            animateSymbolTabScroll = false
+        }
 
         if (activeSymbolCategory == SymbolCategory.GENERAL) {
             val toggleBtn = TextView(context).apply {
@@ -676,6 +709,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 )
                 setOnClickListener {
                     performKeyFeedback(this)
+                    lastSymbolTabScrollX = scroll.scrollX
+                    animateSymbolTabScroll = false
                     generalSymbolGridMode = !generalSymbolGridMode
                     renderContextRow(colors)
                     renderDisplayArea(colors)
@@ -775,10 +810,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     } else {
                         // Default to Recent tab; if empty, show Smileys & Emotion automatically.
                         activeEmojiCategoryIndex = if (settings.recentEmojis.isNotEmpty()) 0 else 1
+                        lastEmojiTabScrollX = 0
+                        animateEmojiTabScroll = false
                         displayMode = DisplayPanelMode.EMOJI
                     }
                     activeSymbolCategory = SymbolCategory.GENERAL
                     generalSymbolGridMode = false
+                    lastSymbolTabScrollX = 0
+                    animateSymbolTabScroll = false
+                    symbolTabScrollView = null
                     render()
                 }
             )
@@ -795,6 +835,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         displayMode = DisplayPanelMode.NORMAL
                         activeSymbolCategory = SymbolCategory.GENERAL
                         generalSymbolGridMode = false
+                        lastSymbolTabScrollX = 0
+                        animateSymbolTabScroll = false
+                        symbolTabScrollView = null
                         render()
                     }
                     listener?.onToggleVoiceTyping()
@@ -820,6 +863,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         }
                         activeSymbolCategory = SymbolCategory.GENERAL
                         generalSymbolGridMode = false
+                        lastSymbolTabScrollX = 0
+                        animateSymbolTabScroll = false
+                        symbolTabScrollView = null
                         render()
                     }
                 )
@@ -837,6 +883,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         displayMode = DisplayPanelMode.NORMAL
                         activeSymbolCategory = SymbolCategory.GENERAL
                         generalSymbolGridMode = false
+                        lastSymbolTabScrollX = 0
+                        animateSymbolTabScroll = false
+                        symbolTabScrollView = null
+                        lastEmojiTabScrollX = 0
+                        animateEmojiTabScroll = false
                         shiftState = ShiftState.OFF
                         dismissPopups()
                         render()
@@ -1053,8 +1104,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val root = LinearLayout(context).apply { orientation = VERTICAL }
         val spacingPx = dp(settings.keySpacingDp)
         val shifted = shiftState != ShiftState.OFF
+        val upperRowsColumn = LinearLayout(context).apply { orientation = VERTICAL }
+        var upperRowCount = SymbolLayout.NORMAL_ROWS.size
 
         if (settings.numberRowEnabled) {
+            upperRowCount++
             val numRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
             val numRole = if (language == KeyboardLanguage.BENGALI) {
                 KeyFontRole.BENGALI
@@ -1089,7 +1143,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     }
                 )
             }
-            root.addView(numRow, weightedRowParams(spacingPx))
+            upperRowsColumn.addView(numRow, weightedRowParams(spacingPx))
         }
 
         SymbolLayout.NORMAL_ROWS.forEachIndexed { rowIndex, rowSymbols ->
@@ -1148,10 +1202,31 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 )
             }
 
-            root.addView(rowLayout, weightedRowParams(spacingPx))
+            upperRowsColumn.addView(rowLayout, weightedRowParams(spacingPx))
         }
 
-        root.addView(buildBottomRow(colors, inSymbolMode = true), weightedRowParams(0))
+        lateinit var swipeContainer: SwipePageContainer
+        swipeContainer = SwipePageContainer(
+            context = context,
+            interceptSlopPx = dp(28).toFloat(),
+            swipeThresholdPx = dp(48).toFloat(),
+            minFlingVelocityPx = dp(320).toFloat(),
+            canIntercept = { activePopup?.isShowing != true },
+            onSwipePage = { direction ->
+                switchSymbolCategoryByOffset(direction, colors, feedbackAnchor = swipeContainer)
+            }
+        ).apply {
+            addView(
+                upperRowsColumn,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+
+        root.addView(swipeContainer, LayoutParams(LayoutParams.MATCH_PARENT, 0, upperRowCount.toFloat()))
+        root.addView(buildBottomRow(colors, inSymbolMode = true, includeBackspace = false), weightedRowParams(0))
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 
@@ -1167,7 +1242,18 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             else -> 6
         }
 
-        val gridHost = FrameLayout(context)
+        val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        lateinit var gridHost: SwipePageContainer
+        gridHost = SwipePageContainer(
+            context = context,
+            interceptSlopPx = touchSlop.coerceAtLeast(dp(14)).toFloat(),
+            swipeThresholdPx = dp(44).toFloat(),
+            minFlingVelocityPx = dp(280).toFloat(),
+            canIntercept = { activePopup?.isShowing != true },
+            onSwipePage = { direction ->
+                switchSymbolCategoryByOffset(direction, colors, feedbackAnchor = gridHost)
+            }
+        )
         val cellHeightPx = dp(settings.keyHeightDp.coerceIn(36, 46))
         val adapter = SymbolGridAdapter(
             colors = colors,
@@ -1245,7 +1331,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             bottomMargin = spacingPx
         })
         root.addView(
-            buildBottomRow(colors, inSymbolMode = true),
+            buildBottomRow(colors, inSymbolMode = true, includeBackspace = true),
             LayoutParams(LayoutParams.MATCH_PARENT, dp(settings.keyHeightDp))
         )
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -1571,6 +1657,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         val safeCatIdx = activeEmojiCategoryIndex.coerceIn(0, EmojiCatalog.CATEGORIES.lastIndex)
         activeEmojiCategoryIndex = safeCatIdx
+        var selectedTabView: View? = null
         EmojiCatalog.CATEGORIES.forEachIndexed { idx, cat ->
             val selected = idx == safeCatIdx
             val tab = TextView(context).apply {
@@ -1583,10 +1670,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 setOnClickListener {
                     performKeyFeedback(this)
                     if (activeEmojiCategoryIndex != idx) {
+                        lastEmojiTabScrollX = tabScroll.scrollX
+                        animateEmojiTabScroll = true
                         activeEmojiCategoryIndex = idx
                         renderDisplayArea(colors)
                     }
                 }
+            }
+            if (selected) {
+                selectedTabView = tab
             }
             tabRow.addView(tab, LayoutParams(LayoutParams.WRAP_CONTENT, dp(30)).apply {
                 if (idx < EmojiCatalog.CATEGORIES.lastIndex) marginEnd = dp(4)
@@ -1596,12 +1688,38 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         root.addView(tabScroll, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
             bottomMargin = dp(4)
         })
+        scrollTabIntoSmartCenter(
+            scrollView = tabScroll,
+            tabView = selectedTabView,
+            previousScrollX = lastEmojiTabScrollX,
+            animate = animateEmojiTabScroll
+        ) { targetX ->
+            lastEmojiTabScrollX = targetX
+            animateEmojiTabScroll = false
+        }
 
         val currentCategory = EmojiCatalog.CATEGORIES[safeCatIdx]
         val requestGen = ++emojiLoadGeneration
-        val gridHost = FrameLayout(context)
         val cellHeightPx = dp(40)
         val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
+        lateinit var gridHost: SwipePageContainer
+        gridHost = SwipePageContainer(
+            context = context,
+            interceptSlopPx = touchSlop.coerceAtLeast(dp(14)).toFloat(),
+            swipeThresholdPx = dp(44).toFloat(),
+            minFlingVelocityPx = dp(280).toFloat(),
+            canIntercept = { activePopup?.isShowing != true },
+            onSwipePage = { direction ->
+                val targetIdx = (activeEmojiCategoryIndex + direction).coerceIn(0, EmojiCatalog.CATEGORIES.lastIndex)
+                if (targetIdx != activeEmojiCategoryIndex) {
+                    performKeyFeedback(gridHost)
+                    lastEmojiTabScrollX = tabScroll.scrollX
+                    animateEmojiTabScroll = true
+                    activeEmojiCategoryIndex = targetIdx
+                    renderDisplayArea(colors)
+                }
+            }
+        )
 
         lateinit var emojiAdapter: EmojiGridAdapter
         emojiAdapter = EmojiGridAdapter(
@@ -1699,6 +1817,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 enablePreviewBubble = false,
                 onTap = {
                     cancelVoiceIfActive()
+                    lastEmojiTabScrollX = 0
+                    animateEmojiTabScroll = false
                     displayMode = DisplayPanelMode.NORMAL
                     render()
                 }
@@ -1722,6 +1842,198 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
         root.addView(bottomBar, LayoutParams(LayoutParams.MATCH_PARENT, dp(38)))
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun switchSymbolCategoryByOffset(
+        direction: Int,
+        colors: ResolvedThemePalette,
+        feedbackAnchor: View
+    ) {
+        val currentIdx = SymbolLayout.CATEGORY_ORDER.indexOf(activeSymbolCategory).takeIf { it >= 0 } ?: 1
+        val targetIdx = (currentIdx + direction).coerceIn(0, SymbolLayout.CATEGORY_ORDER.lastIndex)
+        if (targetIdx == currentIdx) return
+        performKeyFeedback(feedbackAnchor)
+        lastSymbolTabScrollX = symbolTabScrollView?.scrollX ?: lastSymbolTabScrollX
+        animateSymbolTabScroll = true
+        activeSymbolCategory = SymbolLayout.CATEGORY_ORDER[targetIdx]
+        generalSymbolGridMode = false
+        shiftState = ShiftState.OFF
+        renderContextRow(colors)
+        renderDisplayArea(colors)
+    }
+
+    private fun scrollTabIntoSmartCenter(
+        scrollView: HorizontalScrollView,
+        tabView: View?,
+        previousScrollX: Int,
+        animate: Boolean,
+        onTargetApplied: (Int) -> Unit
+    ) {
+        if (tabView == null) return
+        scrollView.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
+            override fun onPreDraw(): Boolean {
+                if (scrollView.viewTreeObserver.isAlive) {
+                    scrollView.viewTreeObserver.removeOnPreDrawListener(this)
+                }
+                val row = scrollView.getChildAt(0) ?: return true
+                val scrollWidth = scrollView.width
+                val contentWidth = row.width
+                if (scrollWidth <= 0 || contentWidth <= 0) return true
+
+                val maxScroll = (contentWidth - scrollWidth).coerceAtLeast(0)
+                val desiredCenterX = tabView.left + (tabView.width / 2) - (scrollWidth / 2)
+                var targetX = desiredCenterX.coerceIn(0, maxScroll)
+
+                if (tabView.left < targetX) {
+                    targetX = tabView.left.coerceIn(0, maxScroll)
+                } else if (tabView.right > targetX + scrollWidth) {
+                    targetX = (tabView.right - scrollWidth).coerceIn(0, maxScroll)
+                }
+
+                if (animate) {
+                    val startX = previousScrollX.coerceIn(0, maxScroll)
+                    scrollView.scrollTo(startX, 0)
+                    if (startX != targetX) {
+                        scrollView.smoothScrollTo(targetX, 0)
+                    }
+                } else {
+                    scrollView.scrollTo(targetX, 0)
+                }
+                onTargetApplied(targetX)
+                return true
+            }
+        })
+    }
+
+    private inner class SwipePageContainer(
+        context: Context,
+        private val interceptSlopPx: Float,
+        private val swipeThresholdPx: Float,
+        private val minFlingVelocityPx: Float,
+        private val canIntercept: () -> Boolean,
+        private val onSwipePage: (direction: Int) -> Unit
+    ) : FrameLayout(context) {
+
+        private var activePointerId = MotionEvent.INVALID_POINTER_ID
+        private var downX = 0f
+        private var downY = 0f
+        private var isSwipingHorizontal = false
+        private var decidedVertical = false
+        private var velocityTracker: VelocityTracker? = null
+
+        private fun resetTouchState() {
+            velocityTracker?.recycle()
+            velocityTracker = null
+            activePointerId = MotionEvent.INVALID_POINTER_ID
+            isSwipingHorizontal = false
+            decidedVertical = false
+        }
+
+        override fun onInterceptTouchEvent(ev: MotionEvent): Boolean {
+            if (!canIntercept()) {
+                if (velocityTracker != null) resetTouchState()
+                return false
+            }
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    resetTouchState()
+                    activePointerId = ev.getPointerId(0)
+                    downX = ev.x
+                    downY = ev.y
+                    velocityTracker = VelocityTracker.obtain().apply { addMovement(ev) }
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (isSwipingHorizontal) return true
+                    if (decidedVertical) return false
+                    val ptrIdx = ev.findPointerIndex(activePointerId)
+                    if (ptrIdx < 0) return false
+                    velocityTracker?.addMovement(ev)
+                    val dx = ev.getX(ptrIdx) - downX
+                    val dy = ev.getY(ptrIdx) - downY
+                    if (abs(dy) > interceptSlopPx && abs(dy) > abs(dx)) {
+                        decidedVertical = true
+                        return false
+                    }
+                    if (abs(dx) > interceptSlopPx && abs(dx) > abs(dy) * 1.25f) {
+                        isSwipingHorizontal = true
+                        return true
+                    }
+                    return false
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!isSwipingHorizontal) {
+                        resetTouchState()
+                    }
+                    return false
+                }
+            }
+            return false
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (!canIntercept()) {
+                resetTouchState()
+                return false
+            }
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    if (activePointerId == MotionEvent.INVALID_POINTER_ID) {
+                        activePointerId = event.getPointerId(0)
+                        downX = event.x
+                        downY = event.y
+                        isSwipingHorizontal = false
+                        decidedVertical = false
+                        velocityTracker = VelocityTracker.obtain().apply { addMovement(event) }
+                    } else {
+                        velocityTracker?.addMovement(event)
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    velocityTracker?.addMovement(event)
+                    val ptrIdx = event.findPointerIndex(activePointerId)
+                    if (ptrIdx >= 0 && !isSwipingHorizontal) {
+                        val dx = event.getX(ptrIdx) - downX
+                        val dy = event.getY(ptrIdx) - downY
+                        if (abs(dx) > interceptSlopPx && abs(dx) > abs(dy) * 1.25f) {
+                            isSwipingHorizontal = true
+                        }
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_UP -> {
+                    velocityTracker?.addMovement(event)
+                    val ptrIdx = event.findPointerIndex(activePointerId)
+                    val endX = if (ptrIdx >= 0) event.getX(ptrIdx) else event.x
+                    val dx = endX - downX
+                    velocityTracker?.computeCurrentVelocity(1000)
+                    val vx = if (activePointerId != MotionEvent.INVALID_POINTER_ID) {
+                        velocityTracker?.getXVelocity(activePointerId) ?: 0f
+                    } else {
+                        0f
+                    }
+                    resetTouchState()
+                    val triggeredByDistance = abs(dx) >= swipeThresholdPx
+                    val triggeredByVelocity = abs(vx) >= minFlingVelocityPx && abs(dx) >= interceptSlopPx * 1.2f
+                    if (triggeredByDistance || triggeredByVelocity) {
+                        val direction = if (dx < 0f) 1 else -1
+                        onSwipePage(direction)
+                    }
+                    return true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    resetTouchState()
+                    return true
+                }
+            }
+            return super.onTouchEvent(event)
+        }
+
+        override fun onDetachedFromWindow() {
+            resetTouchState()
+            super.onDetachedFromWindow()
+        }
     }
 
     private fun showEmojiVariantPopup(
@@ -2279,7 +2591,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
     }
 
-    private fun buildBottomRow(colors: ResolvedThemePalette, inSymbolMode: Boolean): LinearLayout {
+    private fun buildBottomRow(
+        colors: ResolvedThemePalette,
+        inSymbolMode: Boolean,
+        includeBackspace: Boolean = false
+    ): LinearLayout {
         val spacingPx = dp(settings.keySpacingDp)
         val bottomRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
         val symToggleLabel = when {
@@ -2287,6 +2603,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             inSymbolMode -> "ABC"
             else -> "?১২৩"
         }
+
+        val toggleWeight = if (includeBackspace) 1.35f else 1.5f
+        val langWeight = if (includeBackspace) 0.95f else 1f
+        val punctWeight = if (includeBackspace) 0.9f else 1f
+        val spaceWeight = if (includeBackspace) {
+            if (settings.languageKeyEnabled) 3.35f else 4.3f
+        } else {
+            if (settings.languageKeyEnabled) 4.5f else 5.5f
+        }
+        val enterWeight = if (includeBackspace) 1.35f else 1.5f
 
         bottomRow.addView(
             buildTextKey(
@@ -2308,11 +2634,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         displayMode = DisplayPanelMode.SYMBOL
                     }
                     activeSymbolCategory = SymbolCategory.GENERAL
+                    generalSymbolGridMode = false
+                    lastSymbolTabScrollX = 0
+                    animateSymbolTabScroll = false
+                    symbolTabScrollView = null
                     shiftState = ShiftState.OFF
                     render()
                 }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply { marginEnd = spacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, toggleWeight).apply { marginEnd = spacingPx }
         )
 
         if (settings.languageKeyEnabled) {
@@ -2325,7 +2655,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     contentDescription = "Switch Language",
                     onTap = { switchLanguage(1) }
                 ),
-                LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
+                LayoutParams(0, LayoutParams.MATCH_PARENT, langWeight).apply { marginEnd = spacingPx }
             )
         }
 
@@ -2342,7 +2672,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 enablePreviewBubble = true,
                 onTap = { listener?.onCommitText(",") }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, punctWeight).apply { marginEnd = spacingPx }
         )
 
         val spaceLabel = if (language == KeyboardLanguage.BENGALI) "প্রভাতফেরী" else "English"
@@ -2357,7 +2687,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     }
                 }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, if (settings.languageKeyEnabled) 4.5f else 5.5f)
+            LayoutParams(0, LayoutParams.MATCH_PARENT, spaceWeight)
                 .apply { marginEnd = spacingPx }
         )
 
@@ -2376,8 +2706,15 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 enablePreviewBubble = true,
                 onTap = { listener?.onCommitText(periodChar) }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply { marginEnd = spacingPx }
+            LayoutParams(0, LayoutParams.MATCH_PARENT, punctWeight).apply { marginEnd = spacingPx }
         )
+
+        if (includeBackspace) {
+            bottomRow.addView(
+                buildBackspaceKey(colors),
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 1.3f).apply { marginEnd = spacingPx }
+            )
+        }
 
         bottomRow.addView(
             buildIconKey(
@@ -2389,7 +2726,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 isEnterSound = true,
                 onTap = { listener?.onEnter() }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f)
+            LayoutParams(0, LayoutParams.MATCH_PARENT, enterWeight)
         )
 
         return bottomRow
@@ -2982,18 +3319,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         if (options.isEmpty()) return
         dismissPopups()
 
-        val row = LinearLayout(context).apply {
-            orientation = HORIZONTAL
-            setPadding(dp(6), dp(6), dp(6), dp(6))
-            background = GradientDrawable().apply {
-                setColor(colors.specialBg)
-                cornerRadius = dp(10).toFloat()
-                setStroke(dp(1), colors.accent)
-            }
-        }
-
-        options.forEachIndexed { index, option ->
-            val btn = TextView(context).apply {
+        fun buildOptionButton(option: LongPressOption): TextView {
+            return TextView(context).apply {
                 text = option.label
                 setTextColor(colors.text)
                 typeface = fontManager.resolveTypeface(
@@ -3016,21 +3343,61 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     dismissPopups()
                 }
             }
-            row.addView(
-                btn,
+        }
+
+        val popupBg = GradientDrawable().apply {
+            setColor(colors.specialBg)
+            cornerRadius = dp(10).toFloat()
+            setStroke(dp(1), colors.accent)
+        }
+
+        val singleRow = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            setPadding(dp(6), dp(6), dp(6), dp(6))
+            background = popupBg
+        }
+        options.forEachIndexed { index, option ->
+            singleRow.addView(
+                buildOptionButton(option),
                 LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply {
                     if (index < options.lastIndex) marginEnd = dp(4)
                 }
             )
         }
 
-        row.measure(
+        singleRow.measure(
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
             MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
         )
 
+        val screenWidth = resources.displayMetrics.widthPixels
+        val contentContainer: View = if (singleRow.measuredWidth <= screenWidth - dp(16)) {
+            singleRow
+        } else {
+            val cols = 4
+            GridLayout(context).apply {
+                columnCount = cols
+                setPadding(dp(6), dp(6), dp(6), dp(6))
+                background = popupBg
+                options.forEach { option ->
+                    val btn = buildOptionButton(option)
+                    val lp = GridLayout.LayoutParams().apply {
+                        width = GridLayout.LayoutParams.WRAP_CONTENT
+                        height = GridLayout.LayoutParams.WRAP_CONTENT
+                        setMargins(dp(2), dp(2), dp(2), dp(2))
+                    }
+                    addView(btn, lp)
+                }
+            }.also {
+                it.measure(
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED),
+                    MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
+                )
+            }
+        }
+
         val popup = PopupWindow(
-            row,
+            contentContainer,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
             false
@@ -3041,10 +3408,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
         val anchorLoc = IntArray(2)
         anchor.getLocationInWindow(anchorLoc)
-        val screenWidth = resources.displayMetrics.widthPixels
-        val xCenter = anchorLoc[0] + (anchor.width / 2) - (row.measuredWidth / 2)
-        val clampedX = xCenter.coerceIn(dp(4), (screenWidth - row.measuredWidth - dp(4)).coerceAtLeast(dp(4)))
-        val yOffset = -(anchor.height + row.measuredHeight + dp(8))
+        val xCenter = anchorLoc[0] + (anchor.width / 2) - (contentContainer.measuredWidth / 2)
+        val clampedX = xCenter.coerceIn(dp(4), (screenWidth - contentContainer.measuredWidth - dp(4)).coerceAtLeast(dp(4)))
+        val yOffset = -(anchor.height + contentContainer.measuredHeight + dp(8))
 
         popup.showAsDropDown(anchor, clampedX - anchorLoc[0], yOffset)
         activePopup = popup

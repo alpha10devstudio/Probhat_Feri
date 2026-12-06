@@ -72,6 +72,28 @@ class SymbolLayoutTest {
     }
 
     @Test
+    fun dashAndColonVariantsAreAvailableRegardlessOfDevComboSetting() {
+        val dashOptions = SymbolLayout.longPressOptionsFor(
+            symbol = "-",
+            oppositeLayerSymbol = "_",
+            includeDevCombos = false,
+            includePairs = false,
+            isShiftLayer = false
+        ).map { it.label }
+        assertTrue(dashOptions.contains("—"))
+        assertTrue(dashOptions.contains("–"))
+
+        val colonOptions = SymbolLayout.longPressOptionsFor(
+            symbol = ":",
+            oppositeLayerSymbol = "…",
+            includeDevCombos = false,
+            includePairs = false,
+            isShiftLayer = false
+        ).map { it.label }
+        assertTrue(colonOptions.contains(":-"))
+    }
+
+    @Test
     fun extraSymbolGroupsContainNoEmptyItems() {
         assertTrue(SymbolLayout.EXTRA_SYMBOL_GROUPS.isNotEmpty())
         SymbolLayout.EXTRA_SYMBOL_GROUPS.forEach { group ->

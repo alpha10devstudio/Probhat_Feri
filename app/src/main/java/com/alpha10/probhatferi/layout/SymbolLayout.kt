@@ -71,6 +71,8 @@ object SymbolLayout {
         ),
         "-" to listOf(
             LongPressOption.Text("_"),
+            LongPressOption.Text("—"),
+            LongPressOption.Text("–"),
             LongPressOption.Text("−"),
             LongPressOption.Text("->", isDevCombo = true),
             LongPressOption.Text("--", isDevCombo = true),
@@ -100,6 +102,7 @@ object SymbolLayout {
         ),
         ":" to listOf(
             LongPressOption.Text("…"),
+            LongPressOption.Text(":-"),
             LongPressOption.Text("::", isDevCombo = true),
             LongPressOption.Text(":=", isDevCombo = true)
         ),
