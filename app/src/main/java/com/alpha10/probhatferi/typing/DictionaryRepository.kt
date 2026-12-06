@@ -181,6 +181,8 @@ class DictionaryRepository(
             }
         }
 
+        if (autocorrectMap.isEmpty()) return emptyList()
+
         val maxDist = if (normalized.length <= 4) 1 else 2
         val ranked = LinkedHashMap<String, ScoredCandidate>(16)
 

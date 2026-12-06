@@ -140,7 +140,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         rootBinding.probhatKeyboardView.setListener(this)
         rootBinding.probhatKeyboardView.updateSettings(currentSettings, isSystemDarkMode())
         rootBinding.probhatKeyboardView.setClipboardEntries(latestClipboardItems)
-        rootBinding.probhatKeyboardView.setSensitiveField(editorProfile.isPassword)
+        rootBinding.probhatKeyboardView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
         refreshSuggestions()
         return rootBinding.root
     }
