@@ -25,10 +25,19 @@ class InputConnectionHelper {
         val isPassword: Boolean = false,
         val isNumberOrPhone: Boolean = false,
         val isEmailOrUrl: Boolean = false,
+        val noPersonalizedLearning: Boolean = false,
+        val isOtpPinOrCard: Boolean = false,
         val imeAction: Int = EditorInfo.IME_ACTION_NONE,
         val hasEnterAction: Boolean = false
     ) {
-        val isSensitive: Boolean get() = isPassword || isNumberOrPhone || isEmailOrUrl
+        val isSensitive: Boolean
+            get() = isPassword || isNumberOrPhone || isEmailOrUrl || noPersonalizedLearning || isOtpPinOrCard
+
+        val allowPersonalizedLearning: Boolean
+            get() = !isSensitive
+
+        val allowAutoCorrect: Boolean
+            get() = !isSensitive
     }
 
     private val openPairs = mapOf(
@@ -100,10 +109,25 @@ class InputConnectionHelper {
             action != EditorInfo.IME_ACTION_NONE &&
             action != EditorInfo.IME_ACTION_UNSPECIFIED
 
+        // EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING (0x01000000, API 26+)
+        val noPersonalizedLearning = (info.imeOptions and IME_FLAG_NO_PERSONALIZED_LEARNING_COMPAT) != 0 ||
+            info.privateImeOptions?.contains("noPersonalizedLearning", ignoreCase = true) == true
+
+        val hintBlob = buildString {
+            info.hintText?.let { append(it).append(' ') }
+            info.label?.let { append(it).append(' ') }
+            info.fieldName?.let { append(it).append(' ') }
+            info.privateImeOptions?.let { append(it) }
+        }.lowercase(Locale.US)
+
+        val isOtpPinOrCard = containsSensitiveFieldHint(hintBlob)
+
         return EditorProfile(
             isPassword = isPassword,
             isNumberOrPhone = isNumberOrPhone,
             isEmailOrUrl = isEmailOrUrl,
+            noPersonalizedLearning = noPersonalizedLearning,
+            isOtpPinOrCard = isOtpPinOrCard,
             imeAction = action,
             hasEnterAction = hasEnterAction
         )
@@ -394,7 +418,7 @@ class InputConnectionHelper {
         if (ic == null || word.isEmpty()) return false
         suppressSmartSpaceAfterBackspace = false
         return runCatching {
-            val before = ic.getTextBeforeCursor(32, 0)
+            val before = ic.getTextBeforeCursor(64, 0)
             val prefix = WordSuggestionEngine.extractActivePrefix(before, language)
             ic.beginBatchEdit()
             if (prefix.isNotEmpty()) {
@@ -406,6 +430,30 @@ class InputConnectionHelper {
         }.getOrElse {
             runCatching { ic.endBatchEdit() }
             commitText(ic, "$word ")
+        }
+    }
+
+    fun replaceWordBeforeCursor(
+        ic: InputConnection?,
+        expectedTail: String,
+        replacement: String
+    ): Boolean {
+        if (ic == null || expectedTail.isEmpty()) return false
+        return runCatching {
+            val before = ic.getTextBeforeCursor(expectedTail.length + 4, 0)?.toString().orEmpty()
+            if (!before.endsWith(expectedTail)) return@runCatching false
+            ic.beginBatchEdit()
+            val deleted = ic.deleteSurroundingText(expectedTail.length, 0)
+            val ok = if (deleted) {
+                ic.commitText(replacement, 1)
+            } else {
+                false
+            }
+            ic.endBatchEdit()
+            ok
+        }.getOrElse {
+            runCatching { ic.endBatchEdit() }
+            false
         }
     }
 
@@ -963,6 +1011,23 @@ class InputConnectionHelper {
     }
 
     companion object {
+        private const val IME_FLAG_NO_PERSONALIZED_LEARNING_COMPAT = 0x01000000
+
+        private val SENSITIVE_FIELD_KEYWORDS = listOf(
+            "password", "passcode", "passphrase", "pin code", "pin number", "enter pin",
+            "otp", "one-time", "one time password", "verification code", "security code",
+            "cvv", "cvc", "card number", "credit card", "debit card", "incognito",
+            "পাসওয়ার্ড", "পাসওয়ার্ড", "পিন", "ওটিপি", "কার্ড নম্বর"
+        )
+
+        private val SENSITIVE_WORD_REGEX = Regex("\\b(pin|otp|cvv|cvc|ssn|nid)\\b")
+
+        fun containsSensitiveFieldHint(lowercaseHintBlob: String): Boolean {
+            if (lowercaseHintBlob.isBlank()) return false
+            if (SENSITIVE_FIELD_KEYWORDS.any { lowercaseHintBlob.contains(it) }) return true
+            return SENSITIVE_WORD_REGEX.containsMatchIn(lowercaseHintBlob)
+        }
+
         val PUNCTUATION_ATTACH_SET: Set<String> = setOf(
             "।" , "॥", ".", ",", "?", "!", ";", ":", "…"
         )

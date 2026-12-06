@@ -17,6 +17,8 @@ data class KeyboardSettings(
     val smartPunctuationEnabled: Boolean = true,
     val smartSpaceEnabled: Boolean = true,
     val smartSpaceClearEnabled: Boolean = true,
+    val personalizedSuggestionsEnabled: Boolean = true,
+    val autoCorrectEnabled: Boolean = true,
 
     // Voice Typing (Continuous Listening is always active while Mic session is ON)
     val voiceTypingEnabled: Boolean = true,

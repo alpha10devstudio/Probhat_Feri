@@ -52,6 +52,7 @@ import com.alpha10.probhatferi.ime.ProbhatFeriImeService
 import com.alpha10.probhatferi.keyboard.FontManager
 import com.alpha10.probhatferi.keyboard.KeyFeedbackController
 import com.alpha10.probhatferi.settings.SettingsRepository
+import com.alpha10.probhatferi.typing.PersonalizedSuggestionRepository
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
 import kotlinx.coroutines.Dispatchers
@@ -78,6 +79,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var settingsRepository: SettingsRepository
+    private lateinit var personalizedRepository: PersonalizedSuggestionRepository
     private lateinit var fontManager: FontManager
     private var previewFeedbackController: KeyFeedbackController? = null
 
@@ -132,6 +134,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         settingsRepository = SettingsRepository(applicationContext)
+        personalizedRepository = PersonalizedSuggestionRepository.getInstance(applicationContext)
         fontManager = FontManager(applicationContext)
 
         savedInstanceState?.getString(KEY_ACTIVE_TAB)?.let { saved ->
@@ -150,6 +153,7 @@ class MainActivity : AppCompatActivity() {
             settingsRepository.ensureDefaultThemesSeeded()
         }
         observeSettings()
+        observePersonalizedWords()
         handleMicPermissionIntent(intent)
     }
 
@@ -167,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         refreshImeStatus()
         refreshDiagnosticsIfVisible()
+        refreshPersonalizedSummary()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -347,7 +352,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         fun highlightTypingChip(selected: TextView) {
-            listOf(t.chipJumpTyping, t.chipJumpVoice, t.chipJumpLanguage).forEach { chip ->
+            listOf(t.chipJumpTyping, t.chipJumpSuggestions, t.chipJumpVoice, t.chipJumpLanguage).forEach { chip ->
                 val isSel = chip == selected
                 chip.setBackgroundResource(if (isSel) R.drawable.bg_pill_blue else R.drawable.bg_pill_neutral)
                 chip.backgroundTintList = if (isSel) {
@@ -365,6 +370,10 @@ class MainActivity : AppCompatActivity() {
             highlightTypingChip(t.chipJumpTyping)
             t.svTyping.smoothScrollTo(0, t.cardTypingGestures.top)
         }
+        t.chipJumpSuggestions.setOnClickListener {
+            highlightTypingChip(t.chipJumpSuggestions)
+            t.svTyping.smoothScrollTo(0, t.cardSmartSuggestions.top)
+        }
         t.chipJumpVoice.setOnClickListener {
             highlightTypingChip(t.chipJumpVoice)
             t.svTyping.smoothScrollTo(0, t.cardVoiceTyping.top)
@@ -372,6 +381,42 @@ class MainActivity : AppCompatActivity() {
         t.chipJumpLanguage.setOnClickListener {
             highlightTypingChip(t.chipJumpLanguage)
             t.svTyping.smoothScrollTo(0, t.cardLanguageLayout.top)
+        }
+
+        t.switchAutoCorrectWord.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setAutoCorrectEnabled(checked) }
+        }
+        t.switchPersonalizedSuggestions.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setPersonalizedSuggestionsEnabled(checked) }
+        }
+        t.btnManagePersonalizedWords.setOnClickListener {
+            PersonalizedWordsDialog.show(
+                context = this,
+                scope = lifecycleScope,
+                repository = personalizedRepository,
+                onDataChanged = { refreshPersonalizedSummary() }
+            )
+        }
+        t.btnResetPersonalizedWords.setOnClickListener {
+            ThemeDialogs.showConfirmation(
+                context = this,
+                title = "১-ক্লিক রিসেট",
+                message = "সব সংরক্ষিত পার্সোনালাইজড শব্দ ও নেক্সট ওয়ার্ড ইতিহাস মুছে ডিফল্ট অবস্থায় ফিরিয়ে নেওয়া হবে?",
+                positiveText = "Reset All",
+                isDestructive = true
+            ) {
+                lifecycleScope.launch {
+                    withContext(Dispatchers.IO) {
+                        personalizedRepository.resetAll()
+                    }
+                    refreshPersonalizedSummary()
+                    Toast.makeText(
+                        this@MainActivity,
+                        R.string.msg_personalized_reset_done,
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         }
 
         t.switchDirectShiftLongPress.setOnCheckedChangeListener { _, checked ->
@@ -562,6 +607,8 @@ class MainActivity : AppCompatActivity() {
             t.switchAutoShiftReset,
             t.switchCapsLock,
             t.switchPreviewBubble,
+            t.switchAutoCorrectWord,
+            t.switchPersonalizedSuggestions,
             t.switchVoiceTypingEnabled,
             t.switchVoicePartialResults,
             t.switchVoiceFeedback,
@@ -1578,6 +1625,11 @@ class MainActivity : AppCompatActivity() {
                     t.switchAutoShiftReset.isChecked = s.autoShiftReset
                     t.switchCapsLock.isChecked = s.capsLockEnabled
 
+                    t.switchAutoCorrectWord.isChecked = s.autoCorrectEnabled
+                    t.switchPersonalizedSuggestions.isChecked = s.personalizedSuggestionsEnabled
+                    bindEnabledBadge(t.tvSuggestionsPersonalBadge, s.personalizedSuggestionsEnabled)
+                    refreshPersonalizedSummary()
+
                     bindEnabledBadge(t.tvTypingVoiceBadge, s.voiceTypingEnabled)
                     t.switchVoiceTypingEnabled.isChecked = s.voiceTypingEnabled
                     when (s.voiceLanguageMode) {
@@ -1743,6 +1795,30 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    private fun observePersonalizedWords() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                personalizedRepository.entriesFlow.collectLatest { entries ->
+                    updatePersonalizedSummaryText(entries)
+                }
+            }
+        }
+    }
+
+    private fun refreshPersonalizedSummary() {
+        updatePersonalizedSummaryText(personalizedRepository.store.getEntriesSnapshot())
+    }
+
+    private fun updatePersonalizedSummaryText(entries: List<com.alpha10.probhatferi.typing.PersonalizedWordEntry>) {
+        val wordCount = entries.size
+        val nextLinkCount = entries.sumOf { it.nextWords.size }
+        binding.pageTyping.tvPersonalizedWordsSummary.text = getString(
+            R.string.personalized_stats_summary,
+            wordCount,
+            nextLinkCount
+        )
     }
 
     private fun dp(value: Int): Int {

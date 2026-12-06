@@ -61,14 +61,32 @@
     <string name="typing_page_sub">আপনার টাইপিং অভিজ্ঞতা নিজের মতো সাজিয়ে নিন।</string>
     <string name="typing_search_hint">Search settings…</string>
     <string name="chip_typing">Typing</string>
+    <string name="chip_suggestions">Suggestions</string>
     <string name="chip_voice">Voice</string>
     <string name="chip_language">Language</string>
     <string name="section_typing_gestures">Typing &amp; Gestures</string>
     <string name="section_typing_gestures_sub">কী চাপা, হোল্ড করা এবং Gesture নিয়ন্ত্রণ।</string>
+    <string name="section_smart_suggestions">ওয়ার্ড সাজেশন ও অটো-কারেক্ট</string>
+    <string name="section_smart_suggestions_sub">অফলাইন ডিকশনারি, নেক্সট ওয়ার্ড, পার্সোনালাইজড শিক্ষা ও বানান সংশোধন।</string>
     <string name="section_voice_typing">Voice Typing</string>
     <string name="section_voice_typing_sub">কথা বলে লেখার সকল নিয়ন্ত্রণ।</string>
     <string name="section_language">Language &amp; Layout</string>
     <string name="section_language_sub">ভাষা, লেআউট ও কী-এর দৃশ্যমানতা।</string>
+
+    <string name="setting_auto_correct_word">অটো-কারেক্ট ওয়ার্ড (Auto-Correct Word)</string>
+    <string name="setting_auto_correct_word_sub">ভুল বানান লিখলে স্পেস বা বিরামচিহ্নের সময় স্বয়ংক্রিয়ভাবে সঠিক শব্দে পরিবর্তন করবে। বন্ধ থাকলে আপনার লেখা হুবহু থাকবে।</string>
+    <string name="setting_personalized_suggestions">পার্সোনালাইজড সাজেশন</string>
+    <string name="setting_personalized_suggestions_sub">প্রতিদিনের টাইপ করা শব্দ ও পরের শব্দের ধারা মনে রেখে দ্রুত সাজেশন দেখাবে। বন্ধ করলে কোনো তথ্য মনে রাখবে না।</string>
+    <string name="personalized_privacy_note">নিরাপত্তা সুরক্ষা: পাসওয়ার্ড, পিন (PIN), ওটিপি (OTP), কার্ড নম্বর বা প্রাইভেট ফিল্ডের কোনো তথ্য কখনোই সংরক্ষণ বা ব্যবহার করা হয় না।</string>
+    <string name="btn_manage_personalized_words">সংরক্ষিত শব্দ দেখুন ও সম্পাদনা করুন</string>
+    <string name="btn_reset_personalized_words">১-ক্লিক রিসেট</string>
+    <string name="personalized_stats_summary">সংরক্ষিত শব্দ: %1$dটি · নেক্সট ওয়ার্ড লিংক: %2$dটি</string>
+    <string name="personalized_dialog_title">পার্সোনালাইজড শব্দ ব্যবস্থাপনা</string>
+    <string name="personalized_search_hint">সংরক্ষিত শব্দ খুঁজুন…</string>
+    <string name="personalized_empty">এখনও কোনো পার্সোনালাইজড শব্দ সংরক্ষিত হয়নি। সাধারণ ইনপুট বক্সে টাইপ করলে এখানে শব্দ জমা হবে।</string>
+    <string name="msg_personalized_reset_done">সব পার্সোনালাইজড সাজেশন ইতিহাস রিসেট করা হয়েছে</string>
+    <string name="msg_personalized_word_updated">শব্দটি আপডেট করা হয়েছে</string>
+    <string name="msg_personalized_word_deleted">শব্দটি মুছে ফেলা হয়েছে</string>
 
     <string name="setting_direct_shift_lp">Direct Shift Long Press</string>
     <string name="setting_direct_shift_lp_sub">হোল্ড করলে সরাসরি Shift অক্ষর বসবে</string>

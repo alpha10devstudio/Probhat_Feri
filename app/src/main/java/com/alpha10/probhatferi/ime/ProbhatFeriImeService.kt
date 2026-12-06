@@ -32,7 +32,9 @@ import com.alpha10.probhatferi.databinding.KeyboardRootBinding
 import com.alpha10.probhatferi.keyboard.ProbhatKeyboardView
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.settings.SettingsRepository
+import com.alpha10.probhatferi.typing.DictionaryRepository
 import com.alpha10.probhatferi.typing.InputConnectionHelper
+import com.alpha10.probhatferi.typing.PersonalizedSuggestionRepository
 import com.alpha10.probhatferi.typing.WordSuggestionEngine
 import com.alpha10.probhatferi.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -44,16 +46,26 @@ import kotlinx.coroutines.launch
 
 class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener {
 
+    private data class AutoCorrectionUndo(
+        val originalWord: String,
+        val correctedWord: String,
+        val trailingBoundary: String
+    )
+
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val voiceHandler = Handler(Looper.getMainLooper())
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var clipboardRepository: ClipboardRepository
+    private lateinit var dictionaryRepository: DictionaryRepository
+    private lateinit var personalizedRepository: PersonalizedSuggestionRepository
     private val inputHelper = InputConnectionHelper()
 
     private var binding: KeyboardRootBinding? = null
     private var currentSettings: KeyboardSettings = KeyboardSettings()
     private var editorProfile: InputConnectionHelper.EditorProfile = InputConnectionHelper.EditorProfile()
     private var latestClipboardItems: List<ClipboardEntry> = emptyList()
+    private var lastAutoCorrection: AutoCorrectionUndo? = null
+    private var suppressedAutoCorrectWord: String? = null
 
     private var clipboardManager: ClipboardManager? = null
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -74,6 +86,11 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         super.onCreate()
         settingsRepository = SettingsRepository(applicationContext)
         clipboardRepository = ClipboardRepository(applicationContext)
+        personalizedRepository = PersonalizedSuggestionRepository.getInstance(applicationContext)
+        dictionaryRepository = DictionaryRepository.fromAndroidContext(applicationContext) {
+            voiceHandler.post { refreshSuggestions() }
+        }
+        WordSuggestionEngine.attachRepositories(dictionaryRepository, personalizedRepository.store)
 
         clipboardManager = getSystemService(CLIPBOARD_SERVICE) as? ClipboardManager
         clipboardManager?.addPrimaryClipChangedListener(clipListener)
@@ -82,11 +99,16 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             settingsRepository.ensureDefaultThemesSeeded()
         }
 
+        serviceScope.launch(Dispatchers.IO) {
+            personalizedRepository.ensureLoaded()
+        }
+
         serviceScope.launch {
             settingsRepository.settingsFlow.collectLatest { settings ->
                 val voiceDisabledNow = currentSettings.voiceTypingEnabled && !settings.voiceTypingEnabled
                 val autoDeleteChanged = currentSettings.clipboardAutoDeleteHours != settings.clipboardAutoDeleteHours
                 currentSettings = settings
+                dictionaryRepository.preloadBaseAsync(settings.autoCorrectEnabled)
                 binding?.probhatKeyboardView?.updateSettings(settings, isSystemDarkMode())
                 if (voiceDisabledNow && isVoiceSessionActive) {
                     stopVoiceSession(clearStatus = true)
@@ -94,6 +116,12 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 if (autoDeleteChanged && settings.clipboardAutoDeleteHours > 0) {
                     clipboardRepository.pruneExpiredNow(settings.clipboardAutoDeleteHours)
                 }
+                refreshSuggestions()
+            }
+        }
+
+        serviceScope.launch {
+            personalizedRepository.entriesFlow.collectLatest {
                 refreshSuggestions()
             }
         }
@@ -121,6 +149,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         super.onStartInput(attribute, restarting)
         if (!restarting) {
             inputHelper.resetSessionState()
+            lastAutoCorrection = null
+            suppressedAutoCorrectWord = null
         }
         editorProfile = inputHelper.inspectEditor(attribute)
     }
@@ -128,12 +158,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
         editorProfile = inputHelper.inspectEditor(info)
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
         val kbView = binding?.probhatKeyboardView ?: return
         if (!restarting) {
             kbView.resetToMainPanel(forceRender = false)
         }
         kbView.updateSettings(currentSettings, isSystemDarkMode())
-        kbView.setSensitiveField(editorProfile.isPassword)
+        kbView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
             kbView.setLanguage(KeyboardLanguage.ENGLISH)
         }
@@ -146,6 +178,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     override fun onFinishInput() {
         super.onFinishInput()
         inputHelper.resetSessionState()
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
         stopVoiceSession(clearStatus = true)
         binding?.probhatKeyboardView?.resetToMainPanel(forceRender = false)
     }
@@ -252,6 +286,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     override fun onCommitText(text: String) {
         val kbView = binding?.probhatKeyboardView
         val lang = kbView?.getLanguage() ?: currentSettings.defaultLanguage
+        val isBoundary = text == " " || text in InputConnectionHelper.PUNCTUATION_ATTACH_SET
+        if (isBoundary) {
+            handleWordBoundaryBeforeCommit(lang, text)
+        } else {
+            lastAutoCorrection = null
+            suppressedAutoCorrectWord = null
+        }
+
         if (lang == KeyboardLanguage.BENGALI && kbView?.isSymbolMode() != true) {
             inputHelper.commitBengaliText(currentInputConnection, text, currentSettings, editorProfile)
         } else {
@@ -261,6 +303,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onCommitSymbol(symbol: String) {
+        val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+        if (symbol == " " || symbol in InputConnectionHelper.PUNCTUATION_ATTACH_SET) {
+            handleWordBoundaryBeforeCommit(lang, symbol)
+        } else {
+            lastAutoCorrection = null
+            suppressedAutoCorrectWord = null
+        }
+
         inputHelper.commitSymbolWithPairing(
             ic = currentInputConnection,
             symbol = symbol,
@@ -279,6 +329,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onCommitPair(open: String, close: String) {
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
         inputHelper.commitPair(
             ic = currentInputConnection,
             open = open,
@@ -290,11 +342,22 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onBackspace() {
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: KeyboardLanguage.BENGALI
+        val pendingUndo = lastAutoCorrection
+        if (pendingUndo != null && tryRevertAutoCorrectionOnBackspace(pendingUndo)) {
+            refreshSuggestions()
+            return
+        }
+        lastAutoCorrection = null
         inputHelper.backspace(currentInputConnection, lang, currentSettings)
         refreshSuggestions()
     }
 
     override fun onEnter() {
+        val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+        handleWordBoundaryBeforeCommit(
+            language = lang,
+            boundaryText = if (editorProfile.hasEnterAction) "" else "\n"
+        )
         inputHelper.sendEnterOrAction(currentInputConnection, editorProfile)
         refreshSuggestions()
     }
@@ -346,7 +409,20 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onSuggestionSelected(word: String) {
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
-        inputHelper.applySuggestion(currentInputConnection, lang, word)
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
+        val before = runCatching { currentInputConnection?.getTextBeforeCursor(64, 0) }.getOrNull()
+        val activePrefix = WordSuggestionEngine.extractActivePrefix(before, lang)
+        val prevWord = WordSuggestionEngine.extractPreviousWordBeforeActivePrefix(before, lang, activePrefix)
+
+        val applied = inputHelper.applySuggestion(currentInputConnection, lang, word)
+        if (applied && currentSettings.personalizedSuggestionsEnabled && editorProfile.allowPersonalizedLearning) {
+            personalizedRepository.recordCommittedWordAsync(
+                word = word,
+                prevWord = prevWord.takeIf { it.isNotEmpty() },
+                language = lang
+            )
+        }
         refreshSuggestions()
     }
 
@@ -423,15 +499,90 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     // ========== INTERNAL HELPERS ==========
 
+    private fun handleWordBoundaryBeforeCommit(language: KeyboardLanguage, boundaryText: String) {
+        val ic = currentInputConnection ?: return
+        val before = runCatching { ic.getTextBeforeCursor(64, 0) }.getOrNull()
+        val activeWord = WordSuggestionEngine.extractActivePrefix(before, language)
+        if (activeWord.isEmpty()) {
+            lastAutoCorrection = null
+            suppressedAutoCorrectWord = null
+            return
+        }
+
+        val prevWord = WordSuggestionEngine.extractPreviousWordBeforeActivePrefix(before, language, activeWord)
+        val isSuppressed = activeWord == suppressedAutoCorrectWord
+        suppressedAutoCorrectWord = null
+
+        val correctedWord = if (!isSuppressed) {
+            WordSuggestionEngine.findAutoCorrectionForBoundary(
+                word = activeWord,
+                language = language,
+                personalizedEnabled = currentSettings.personalizedSuggestionsEnabled,
+                allowPersonalized = editorProfile.allowPersonalizedLearning,
+                autoCorrectEnabled = currentSettings.autoCorrectEnabled,
+                allowAutoCorrect = editorProfile.allowAutoCorrect
+            )
+        } else {
+            null
+        }
+
+        val committedWord = if (correctedWord != null &&
+            correctedWord != activeWord &&
+            inputHelper.replaceWordBeforeCursor(ic, activeWord, correctedWord)
+        ) {
+            lastAutoCorrection = if (boundaryText.isNotEmpty()) {
+                AutoCorrectionUndo(
+                    originalWord = activeWord,
+                    correctedWord = correctedWord,
+                    trailingBoundary = boundaryText
+                )
+            } else {
+                null
+            }
+            correctedWord
+        } else {
+            lastAutoCorrection = null
+            activeWord
+        }
+
+        if (currentSettings.personalizedSuggestionsEnabled && editorProfile.allowPersonalizedLearning) {
+            personalizedRepository.recordCommittedWordAsync(
+                word = committedWord,
+                prevWord = prevWord.takeIf { it.isNotEmpty() },
+                language = language
+            )
+        }
+    }
+
+    private fun tryRevertAutoCorrectionOnBackspace(undo: AutoCorrectionUndo): Boolean {
+        val ic = currentInputConnection ?: return false
+        val expectedTail = undo.correctedWord + undo.trailingBoundary
+        val reverted = inputHelper.replaceWordBeforeCursor(ic, expectedTail, undo.originalWord)
+        if (reverted) {
+            suppressedAutoCorrectWord = undo.originalWord
+            lastAutoCorrection = null
+            return true
+        }
+        return false
+    }
+
     private fun refreshSuggestions() {
         val kbView = binding?.probhatKeyboardView ?: return
-        if (editorProfile.isPassword) {
+        if (editorProfile.isPassword || editorProfile.isOtpPinOrCard) {
             kbView.setSuggestions(emptyList())
             return
         }
         val lang = kbView.getLanguage()
-        val before = runCatching { currentInputConnection?.getTextBeforeCursor(32, 0) }.getOrNull()
-        val items = WordSuggestionEngine.suggest(before, lang, limit = 3)
+        val before = runCatching { currentInputConnection?.getTextBeforeCursor(64, 0) }.getOrNull()
+        val items = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = before,
+            language = lang,
+            limit = 3,
+            personalizedEnabled = currentSettings.personalizedSuggestionsEnabled,
+            autoCorrectEnabled = currentSettings.autoCorrectEnabled,
+            allowPersonalized = editorProfile.allowPersonalizedLearning,
+            allowAutoCorrect = editorProfile.allowAutoCorrect
+        )
         kbView.setSuggestions(items)
     }
 
