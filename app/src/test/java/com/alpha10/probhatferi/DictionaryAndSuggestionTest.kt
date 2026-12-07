@@ -515,14 +515,14 @@ class DictionaryAndSuggestionTest {
                     "${DictionaryRepository.BANGLA_OUT_DIR}/0995.json" ->
                         ByteArrayInputStream(
                             """{
-                                "exact":{"করেছ":100020,"করেছে":168448,"করেছন":100008,"করেছেন":110000},
+                                "exact":{"করেছ":100020,"করেছে":168448,"করুন":100008,"করুণ":110000},
                                 "prefix":{"ক":["করেছ","করেছে"]}
                             }""".toByteArray(StandardCharsets.UTF_8)
                         )
                     "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/0995.json" ->
                         ByteArrayInputStream(
                             """{
-                                "autocorrect":{"করেছ":["করেছে"],"করেছন":["করেছেন"]}
+                                "autocorrect":{"করেছ":["করেছে"],"করুন":["করুণ"]}
                             }""".toByteArray(StandardCharsets.UTF_8)
                         )
                     else -> null
@@ -539,7 +539,7 @@ class DictionaryAndSuggestionTest {
         // Ultra-rare corpus typo (100,005 < 100,015) with dominant distance-1 target (>= 120,000) resolves cleanly
         assertEquals("বাংলাদেশ", repo.findAutoCorrection("বংলাদেশ", KeyboardLanguage.BENGALI))
         // Non-dominant (< 120,000) target cannot override even an ultra-rare word
-        assertNull(repo.findAutoCorrection("করেছন", KeyboardLanguage.BENGALI))
+        assertNull(repo.findAutoCorrection("করুন", KeyboardLanguage.BENGALI))
         // Verified words (>= 100,015) remain strictly protected even when target is >= 120,000
         assertNull(repo.findAutoCorrection("করেছ", KeyboardLanguage.BENGALI))
     }
