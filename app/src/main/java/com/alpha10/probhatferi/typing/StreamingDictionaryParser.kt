@@ -6,10 +6,11 @@ import java.io.InputStreamReader
 import java.nio.charset.StandardCharsets
 
 /**
- * Memory-efficient, pure-Kotlin streaming JSON parser for Probhat Feri dictionary assets.
- * Parses `index.json`, sharded Bangla files (`0995.json`), `en_dict.json`, and `autocorrect.json`
- * directly from an [InputStream] without allocating large intermediate JSON trees or depending
- * on Android framework stubs (so it works identically in JVM unit tests and on Android).
+ * Memory-efficient, pure-Kotlin streaming JSON parser for Probhat Feri sharded dictionary
+ * and autocorrect assets (`index.json`, `<HEX>.json`, `_other.json`).
+ *
+ * Parses directly from an [InputStream] without allocating large intermediate JSON trees or
+ * depending on Android framework stubs (so it works identically in JVM unit tests and Android).
  */
 internal object StreamingDictionaryParser {
 
@@ -19,10 +20,16 @@ internal object StreamingDictionaryParser {
         val autocorrect: Map<String, List<String>>
     )
 
-    fun parseBanglaIndexFiles(inputStream: InputStream): Set<String> {
+    fun parseBanglaIndexFiles(inputStream: InputStream): Set<String> = parseIndexFiles(inputStream)
+
+    /**
+     * Parses `index.json` from any dictionary or autocorrect shard directory.
+     * Supports both `{"meta": {"files": [...]}}` and root-level `{"files": [...]}`.
+     */
+    fun parseIndexFiles(inputStream: InputStream): Set<String> {
         val reader = Cursor(BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), 8192))
-        val result = HashSet<String>(96)
-        reader.skipWhitespace()
+        val result = LinkedHashSet<String>(96)
+        reader.skipBomAndWhitespace()
         if (reader.peek() != '{'.code) return emptySet()
         reader.readChar() // '{'
         while (true) {
@@ -35,34 +42,36 @@ internal object StreamingDictionaryParser {
             }
             val key = reader.readString()
             reader.expectColon()
-            if (key == "meta") {
-                reader.skipWhitespace()
-                if (reader.peek() == '{'.code) {
-                    reader.readChar()
-                    while (true) {
-                        reader.skipWhitespace()
-                        val mc = reader.peek()
-                        if (mc == -1 || mc == '}'.code) {
-                            if (mc == '}'.code) reader.readChar()
-                            break
+            when (key) {
+                "meta" -> {
+                    reader.skipWhitespace()
+                    if (reader.peek() == '{'.code) {
+                        reader.readChar()
+                        while (true) {
+                            reader.skipWhitespace()
+                            val mc = reader.peek()
+                            if (mc == -1 || mc == '}'.code) {
+                                if (mc == '}'.code) reader.readChar()
+                                break
+                            }
+                            if (mc == ','.code) {
+                                reader.readChar()
+                                continue
+                            }
+                            val metaKey = reader.readString()
+                            reader.expectColon()
+                            if (metaKey == "files") {
+                                result.addAll(reader.readStringList())
+                            } else {
+                                reader.skipValue()
+                            }
                         }
-                        if (mc == ','.code) {
-                            reader.readChar()
-                            continue
-                        }
-                        val metaKey = reader.readString()
-                        reader.expectColon()
-                        if (metaKey == "files") {
-                            result.addAll(reader.readStringList())
-                        } else {
-                            reader.skipValue()
-                        }
+                    } else {
+                        reader.skipValue()
                     }
-                } else {
-                    reader.skipValue()
                 }
-            } else {
-                reader.skipValue()
+                "files" -> result.addAll(reader.readStringList())
+                else -> reader.skipValue()
             }
         }
         return result
@@ -73,12 +82,12 @@ internal object StreamingDictionaryParser {
         loadExactAndPrefix: Boolean = true,
         loadAutocorrect: Boolean = true
     ): ParsedDictionaryData {
-        val reader = Cursor(BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), 32768))
+        val reader = Cursor(BufferedReader(InputStreamReader(inputStream, StandardCharsets.UTF_8), 24576))
         var exact: Map<String, Int> = emptyMap()
         var prefix: Map<String, List<String>> = emptyMap()
         var autocorrect: Map<String, List<String>> = emptyMap()
 
-        reader.skipWhitespace()
+        reader.skipBomAndWhitespace()
         if (reader.peek() != '{'.code) {
             return ParsedDictionaryData(exact, prefix, autocorrect)
         }
@@ -136,17 +145,17 @@ internal object StreamingDictionaryParser {
             return pushed
         }
 
-        fun peekChar(): Char? {
-            val v = peek()
-            return if (v < 0) null else v.toChar()
-        }
-
-        fun peek(target: Char): Boolean = peek() == target.code
-
         fun readChar(): Int {
             val v = peek()
             pushed = -2
             return v
+        }
+
+        fun skipBomAndWhitespace() {
+            if (peek() == 0xFEFF) {
+                readChar()
+            }
+            skipWhitespace()
         }
 
         fun skipWhitespace() {
@@ -225,7 +234,6 @@ internal object StreamingDictionaryParser {
                 ch = peek()
             }
             if (ch == '.'.code || ch == 'e'.code || ch == 'E'.code) {
-                // Consume fractional/exponent part cleanly if present
                 sb.append(ch.toChar())
                 readChar()
                 while (true) {
@@ -249,7 +257,7 @@ internal object StreamingDictionaryParser {
                 return emptyList()
             }
             readChar() // '['
-            val list = ArrayList<String>(8)
+            val list = ArrayList<String>(4)
             while (true) {
                 skipWhitespace()
                 val c = peek()
@@ -278,7 +286,7 @@ internal object StreamingDictionaryParser {
                 return emptyMap()
             }
             readChar() // '{'
-            val map = LinkedHashMap<String, Int>(1024)
+            val map = LinkedHashMap<String, Int>(512)
             while (true) {
                 skipWhitespace()
                 val c = peek()
@@ -364,7 +372,6 @@ internal object StreamingDictionaryParser {
                 if (ch < 0) return
                 when (ch) {
                     '"'.code -> {
-                        // Already consumed opening quote; consume until closing quote
                         while (true) {
                             val sc = readChar()
                             if (sc < 0 || sc == '"'.code) break

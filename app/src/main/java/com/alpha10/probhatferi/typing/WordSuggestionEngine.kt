@@ -7,8 +7,8 @@ import java.util.Locale
  * Unified offline Word Suggestion, Next-Word Prediction, Personalized Ranking, and
  * Auto-Correct provider for PROBHAT FERI's Context Row.
  *
- * Works both with full offline assets ([DictionaryRepository] + [PersonalizedMemoryStore]) on
- * Android and with its lightweight pure-Kotlin fallback lists in JVM unit tests.
+ * Works both with full sharded offline assets ([DictionaryRepository] + [PersonalizedMemoryStore])
+ * on Android and with its lightweight pure-Kotlin fallback lists in JVM unit tests.
  */
 object WordSuggestionEngine {
 
@@ -95,7 +95,6 @@ object WordSuggestionEngine {
         var idx = str.length - activePrefix.length - 1
         if (idx < 0) return ""
 
-        // Must have at least one whitespace separator before activePrefix (or at cursor end)
         var sawSpace = false
         while (idx >= 0 && (str[idx] == ' ' || str[idx] == '\u00A0')) {
             sawSpace = true
@@ -103,7 +102,6 @@ object WordSuggestionEngine {
         }
         if (!sawSpace || idx < 0) return ""
 
-        // Sentence boundary punctuation resets next-word context cleanly
         if (!isWordChar(str[idx], language)) return ""
 
         val sb = StringBuilder()
@@ -112,6 +110,16 @@ object WordSuggestionEngine {
             idx--
         }
         return sb.reverse().toString()
+    }
+
+    private fun detectTrailingBoundaryPunctuation(textBeforeCursor: CharSequence?): Char? {
+        if (textBeforeCursor.isNullOrEmpty()) return null
+        val str = textBeforeCursor.toString()
+        var idx = str.length - 1
+        while (idx >= 0 && (str[idx] == ' ' || str[idx] == '\u00A0')) {
+            idx--
+        }
+        return if (idx >= 0) str[idx] else null
     }
 
     fun suggest(
@@ -145,33 +153,69 @@ object WordSuggestionEngine {
         val store = personalizedStore
         val dict = dictionaryRepository
 
+        val seenKeys = HashSet<String>(limit * 3)
+        val results = ArrayList<String>(limit)
+
+        fun tryAdd(candidate: String): Boolean {
+            if (results.size >= limit || candidate.isBlank()) return false
+            val key = PersonalizedMemoryStore.canonicalKey(candidate, language)
+            if (!seenKeys.add(key)) return false
+            results.add(candidate)
+            return true
+        }
+
         if (prefix.isEmpty()) {
-            val result = LinkedHashSet<String>(limit * 2)
             val prevWord = extractPreviousWordBeforeActivePrefix(textBeforeCursor, language, "")
 
             if (prevWord.isNotEmpty()) {
+                val normalizedPrev = if (language == KeyboardLanguage.BENGALI) {
+                    DictionaryRepository.normalizeBanglaForDict(prevWord)
+                } else {
+                    prevWord
+                }
                 val nextCandidates = if (store != null) {
                     store.suggestNextWords(
-                        prevWord = prevWord,
+                        prevWord = normalizedPrev,
                         language = language,
                         limit = limit,
                         includePersonalized = usePersonalized
                     )
                 } else {
-                    suggestBuiltInNextWordPriors(prevWord, language, limit)
+                    suggestBuiltInNextWordPriors(normalizedPrev, language, limit)
                 }
                 for (cand in nextCandidates) {
-                    if (result.size >= limit) break
-                    result.add(cand)
+                    if (results.size >= limit) break
+                    tryAdd(cand)
+                }
+            } else {
+                // Punctuation-aware starters (after '?' or ',')
+                val trailingPunct = detectTrailingBoundaryPunctuation(textBeforeCursor)
+                val punctStarters = when (trailingPunct) {
+                    '?' -> if (language == KeyboardLanguage.BENGALI) {
+                        listOf("হ্যাঁ", "না", "আমি")
+                    } else {
+                        listOf("Yes", "No", "I")
+                    }
+                    ',' -> if (language == KeyboardLanguage.BENGALI) {
+                        listOf("এবং", "কিন্তু", "তবে")
+                    } else {
+                        listOf("and", "but", "so")
+                    }
+                    else -> emptyList()
+                }
+                for (starter in punctStarters) {
+                    if (results.size >= limit) break
+                    tryAdd(starter)
                 }
             }
 
-            if (result.size < limit && usePersonalized && store != null) {
-                val topUser = store.topWords(language, limit)
+            if (results.size < limit && usePersonalized && store != null) {
+                val topUser = store.topWords(language, limit + 2)
+                val prevKey = PersonalizedMemoryStore.canonicalKey(prevWord, language)
                 for (w in topUser) {
-                    if (result.size >= limit) break
-                    if (!w.equals(prevWord, ignoreCase = language == KeyboardLanguage.ENGLISH)) {
-                        result.add(w)
+                    if (results.size >= limit) break
+                    if (PersonalizedMemoryStore.canonicalKey(w, language) != prevKey) {
+                        tryAdd(w)
                     }
                 }
             }
@@ -181,59 +225,70 @@ object WordSuggestionEngine {
             } else {
                 listOf("I", "Hello", "Thanks")
             }
+            val prevKey = PersonalizedMemoryStore.canonicalKey(prevWord, language)
             for (d in defaults) {
-                if (result.size >= limit) break
-                if (!d.equals(prevWord, ignoreCase = language == KeyboardLanguage.ENGLISH)) {
-                    result.add(d)
+                if (results.size >= limit) break
+                if (PersonalizedMemoryStore.canonicalKey(d, language) != prevKey) {
+                    tryAdd(d)
                 }
             }
-            return result.take(limit)
+            return results
         }
 
-        val combined = LinkedHashSet<String>(limit * 2)
+        val normalizedPrefix = if (language == KeyboardLanguage.BENGALI) {
+            DictionaryRepository.normalizeBanglaForDict(prefix)
+        } else {
+            prefix
+        }
+        val prefixCanonicalKey = PersonalizedMemoryStore.canonicalKey(normalizedPrefix, language)
 
         // 1. Personalized prefix matches take highest priority when enabled & allowed
         if (usePersonalized && store != null) {
-            for (w in store.suggestPrefix(prefix, language, limit)) {
-                if (combined.size >= limit) break
-                combined.add(w)
+            for (w in store.suggestPrefix(normalizedPrefix, language, limit)) {
+                if (results.size >= limit) break
+                if (PersonalizedMemoryStore.canonicalKey(w, language) != prefixCanonicalKey) {
+                    tryAdd(w)
+                }
             }
         }
 
-        // 2. Full offline sharded / JSON dictionary prefix matches
-        if (combined.size < limit && dict != null) {
-            for (w in dict.suggestPrefix(prefix, language, limit - combined.size + 2)) {
-                if (combined.size >= limit) break
-                if (w != prefix) combined.add(w)
+        // 2. Full offline sharded dictionary prefix matches
+        if (results.size < limit && dict != null) {
+            for (w in dict.suggestPrefix(normalizedPrefix, language, limit - results.size + 3)) {
+                if (results.size >= limit) break
+                if (PersonalizedMemoryStore.canonicalKey(w, language) != prefixCanonicalKey) {
+                    tryAdd(w)
+                }
             }
         }
 
-        // 3. Built-in fast fallback list (also covers async shard warmup window & unit tests)
-        if (combined.size < limit) {
-            val fallbackMatches = suggestFromBuiltInList(prefix, language)
-            for (w in fallbackMatches) {
-                if (combined.size >= limit) break
-                combined.add(w)
+        // 3. Built-in fast fallback list (covers async shard warmup window & unit tests)
+        if (results.size < limit) {
+            for (w in suggestFromBuiltInList(normalizedPrefix, language)) {
+                if (results.size >= limit) break
+                if (PersonalizedMemoryStore.canonicalKey(w, language) != prefixCanonicalKey) {
+                    tryAdd(w)
+                }
             }
         }
 
         // 4. Auto-correct candidate hints inside suggestion bar when prefix has no full match set
-        if (combined.size < limit && autoCorrectEnabled && allowAutoCorrect && dict != null) {
+        if (results.size < limit && autoCorrectEnabled && allowAutoCorrect && dict != null) {
             val corrections = dict.findAutoCorrectionCandidates(
-                word = prefix,
+                word = normalizedPrefix,
                 language = language,
-                limit = limit - combined.size,
+                limit = limit - results.size,
                 isUserKnownWord = { cand ->
                     usePersonalized && (store?.isKnownUserWord(cand, language) == true)
                 }
             )
             for (corr in corrections) {
-                if (combined.size >= limit) break
-                combined.add(corr)
+                if (results.size >= limit) break
+                tryAdd(corr)
             }
         }
 
-        return combined.take(limit)
+        return results
     }
 
     fun findAutoCorrectionForBoundary(
@@ -274,7 +329,8 @@ object WordSuggestionEngine {
     private fun suggestFromBuiltInList(prefix: String, language: KeyboardLanguage): List<String> {
         val dictionary = if (language == KeyboardLanguage.BENGALI) BENGALI_WORDS else ENGLISH_WORDS
         return if (language == KeyboardLanguage.BENGALI) {
-            dictionary.filter { it.startsWith(prefix) && it != prefix }
+            val normPrefix = DictionaryRepository.normalizeBanglaForDict(prefix)
+            dictionary.filter { it.startsWith(normPrefix) && it != normPrefix }
         } else {
             val lower = prefix.lowercase(Locale.US)
             dictionary

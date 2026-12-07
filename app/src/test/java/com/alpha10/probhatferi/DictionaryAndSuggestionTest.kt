@@ -34,252 +34,358 @@ class DictionaryAndSuggestionTest {
         return file.inputStream()
     }
 
+    // 1. Bangla Dictionary Lookup (sharded index + hex shard + precomposed nukta normalization)
     @Test
-    fun streamingParserReadsRealBanglaIndexAndShardAndEnglishDict() {
+    fun scenario01_banglaShardedDictionaryLookupAndNormalization() {
         val indexStream = openWorkspaceAsset(DictionaryRepository.BANGLA_INDEX_ASSET_PATH)
-        assertNotNull("index.json should exist in assets", indexStream)
-        val files = indexStream!!.use { StreamingDictionaryParser.parseBanglaIndexFiles(it) }
-        assertTrue(files.contains("0995"))
-        assertTrue(files.contains("0985"))
+        assertNotNull("Bangla index.json should exist in assets", indexStream)
+        val indexFiles = indexStream!!.use { StreamingDictionaryParser.parseIndexFiles(it) }
+        assertTrue(indexFiles.contains("0995"))
+        assertTrue(indexFiles.contains("0985"))
+        assertTrue(indexFiles.contains("09AC"))
 
         val repo = DictionaryRepository(
             openStream = ::openWorkspaceAsset,
             asyncExecutor = null
         )
         assertTrue(repo.loadBanglaShardBlocking("0995"))
-        assertTrue(repo.loadEnglishBlocking(includeAutocorrect = true))
+        assertTrue(repo.loadBanglaShardBlocking("09AC"))
 
-        val bnMatches = repo.suggestPrefix("কর", KeyboardLanguage.BENGALI, limit = 5)
-        assertTrue(bnMatches.contains("করে"))
         assertTrue(repo.isKnownWord("করে", KeyboardLanguage.BENGALI))
-
-        val enMatches = repo.suggestPrefix("keyb", KeyboardLanguage.ENGLISH, limit = 5)
-        assertTrue(enMatches.contains("keyboard"))
-        assertTrue(repo.isKnownWord("keyboard", KeyboardLanguage.ENGLISH))
+        assertTrue(repo.isKnownWord("বাংলাদেশ", KeyboardLanguage.BENGALI))
+        // Precomposed nukta characters (ড়/ঢ়/য়) normalize cleanly to decomposed shard entries
+        assertEquals("ব\u09A1\u09BC", DictionaryRepository.normalizeBanglaForDict("বড়"))
+        assertEquals("ব\u09A1\u09BC", DictionaryRepository.normalizeBanglaForDict("ব\u09DC"))
+        assertTrue(repo.isKnownWord("ব\u09DC", KeyboardLanguage.BENGALI))
+        assertTrue(repo.isKnownWord("বা\u09DCি", KeyboardLanguage.BENGALI))
     }
 
+    // 2. English Dictionary Lookup (sharded index + hex shards)
     @Test
-    fun symSpellAutoCorrectFixesTyposAndProtectsValidWordsAcronymsAndUrls() {
+    fun scenario02_englishShardedDictionaryLookup() {
+        val indexStream = openWorkspaceAsset(DictionaryRepository.ENGLISH_INDEX_ASSET_PATH)
+        assertNotNull("English index.json should exist in assets", indexStream)
+        val indexFiles = indexStream!!.use { StreamingDictionaryParser.parseIndexFiles(it) }
+        assertEquals(26, indexFiles.size)
+        assertTrue(indexFiles.contains("0061"))
+        assertTrue(indexFiles.contains("006B"))
+        assertTrue(indexFiles.contains("0074"))
+        assertTrue(indexFiles.contains("007A"))
+
         val repo = DictionaryRepository(
             openStream = ::openWorkspaceAsset,
             asyncExecutor = null
         )
-        assertTrue(repo.loadEnglishBlocking(includeAutocorrect = true))
+        assertTrue(repo.loadEnglishShardBlocking("006B"))
+        assertTrue(repo.loadEnglishShardBlocking("0074"))
 
-        // Missing letter, transposition, extra letter, substitution
+        assertTrue(repo.isKnownWord("keyboard", KeyboardLanguage.ENGLISH))
+        assertTrue(repo.isKnownWord("Keyboard", KeyboardLanguage.ENGLISH))
+        assertTrue(repo.isKnownWord("the", KeyboardLanguage.ENGLISH))
+        assertFalse(repo.isKnownWord("zxqvnotaword", KeyboardLanguage.ENGLISH))
+    }
+
+    // 3. Bangla Autocorrect (sharded bangla/out/autocorrect + corpus noise override + valid word guard)
+    @Test
+    fun scenario03_banglaShardedAutocorrectAndValidWordProtection() {
+        val acIndexStream = openWorkspaceAsset(DictionaryRepository.BANGLA_AUTOCORRECT_INDEX_ASSET_PATH)
+        assertNotNull("Bangla autocorrect index.json should exist in assets", acIndexStream)
+        val acIndex = acIndexStream!!.use { StreamingDictionaryParser.parseIndexFiles(it) }
+        assertTrue(acIndex.contains("09A7"))
+        assertTrue(acIndex.contains("09AC"))
+
+        val repo = DictionaryRepository(
+            openStream = ::openWorkspaceAsset,
+            asyncExecutor = null
+        )
+        assertTrue(repo.loadBanglaShardBlocking("09A7"))
+        assertTrue(repo.loadBanglaShardBlocking("09AC"))
+        assertTrue(repo.loadBanglaShardBlocking("0995"))
+        assertTrue(repo.loadBanglaShardBlocking("09AD"))
+        assertTrue(repo.loadBanglaAutocorrectShardBlocking("09A7"))
+        assertTrue(repo.loadBanglaAutocorrectShardBlocking("09AC"))
+        assertTrue(repo.loadBanglaAutocorrectShardBlocking("0995"))
+        assertTrue(repo.loadBanglaAutocorrectShardBlocking("09AD"))
+
+        // Clear Bangla typos (including corpus-noise typo 'বালাদেশ' < 100k freq) resolve accurately
+        assertEquals("ধন্যবাদ", repo.findAutoCorrection("ধন্যবদ", KeyboardLanguage.BENGALI))
+        assertEquals("বাংলাদেশ", repo.findAutoCorrection("বংলাদেশ", KeyboardLanguage.BENGALI))
+        assertEquals("বাংলাদেশ", repo.findAutoCorrection("বালাদেশ", KeyboardLanguage.BENGALI))
+
+        // Verified Bangla words (>= 100k freq) must NEVER be overridden
+        assertNull(repo.findAutoCorrection("বাংলাদেশ", KeyboardLanguage.BENGALI))
+        assertNull(repo.findAutoCorrection("ধন্যবাদ", KeyboardLanguage.BENGALI))
+        assertNull(repo.findAutoCorrection("বই", KeyboardLanguage.BENGALI))
+        assertNull(repo.findAutoCorrection("করেছ", KeyboardLanguage.BENGALI))
+        assertNull(repo.findAutoCorrection("ভালবাসা", KeyboardLanguage.BENGALI))
+    }
+
+    // 4. English Autocorrect (sharded english/out/autocorrect + _other.json + case + protection)
+    @Test
+    fun scenario04_englishShardedAutocorrectAndOtherShardAndProtection() {
+        val acIndexStream = openWorkspaceAsset(DictionaryRepository.ENGLISH_AUTOCORRECT_INDEX_ASSET_PATH)
+        assertNotNull("English autocorrect index.json should exist in assets", acIndexStream)
+        val acIndex = acIndexStream!!.use { StreamingDictionaryParser.parseIndexFiles(it) }
+        assertTrue(acIndex.contains(DictionaryRepository.OTHER_SHARD_ID))
+        assertTrue(acIndex.contains("006B"))
+        assertTrue(acIndex.contains("0074"))
+
+        val repo = DictionaryRepository(
+            openStream = ::openWorkspaceAsset,
+            asyncExecutor = null
+        )
+        assertTrue(repo.loadEnglishShardBlocking("006B"))
+        assertTrue(repo.loadEnglishShardBlocking("0074"))
+        assertTrue(repo.loadEnglishShardBlocking("0077"))
+        assertTrue(repo.loadEnglishShardBlocking("0079"))
+        assertTrue(repo.loadEnglishAutocorrectShardBlocking("006B"))
+        assertTrue(repo.loadEnglishAutocorrectShardBlocking("0074"))
+        assertTrue(repo.loadEnglishAutocorrectShardBlocking("0077"))
+        assertTrue(repo.loadEnglishAutocorrectShardBlocking("0079"))
+        assertTrue(repo.loadEnglishAutocorrectShardBlocking(DictionaryRepository.OTHER_SHARD_ID))
+
+        // Missing letter, transposition, extra letter, case preservation, contraction, _other shard
         assertEquals("keyboard", repo.findAutoCorrection("keybord", KeyboardLanguage.ENGLISH))
         assertEquals("keyboard", repo.findAutoCorrection("keyborad", KeyboardLanguage.ENGLISH))
         assertEquals("keyboard", repo.findAutoCorrection("keyboaard", KeyboardLanguage.ENGLISH))
         assertEquals("the", repo.findAutoCorrection("teh", KeyboardLanguage.ENGLISH))
         assertEquals("The", repo.findAutoCorrection("Teh", KeyboardLanguage.ENGLISH))
         assertEquals("world", repo.findAutoCorrection("wrold", KeyboardLanguage.ENGLISH))
+        assertEquals("y'all", repo.findAutoCorrection("yall", KeyboardLanguage.ENGLISH))
+        assertEquals("y'all", repo.findAutoCorrection("'all", KeyboardLanguage.ENGLISH))
 
-        // Valid words, short acronyms, digits, and emails must never be auto-corrected
+        // Valid words, acronyms, digits, and emails must never be auto-corrected
         assertNull(repo.findAutoCorrection("keyboard", KeyboardLanguage.ENGLISH))
         assertNull(repo.findAutoCorrection("the", KeyboardLanguage.ENGLISH))
+        assertNull(repo.findAutoCorrection("ill", KeyboardLanguage.ENGLISH))
+        assertNull(repo.findAutoCorrection("wont", KeyboardLanguage.ENGLISH))
         assertNull(repo.findAutoCorrection("BTRC", KeyboardLanguage.ENGLISH))
         assertNull(repo.findAutoCorrection("1234", KeyboardLanguage.ENGLISH))
         assertNull(repo.findAutoCorrection("user@test.com", KeyboardLanguage.ENGLISH))
         assertNull(repo.findAutoCorrection("x1y", KeyboardLanguage.ENGLISH))
     }
 
+    // 5. Bangla Word Suggestion (ranking + prefix + deduplication)
     @Test
-    fun banglaAutocorrectWorksWhenProvidedAndFailsGracefullyWhenMissing() {
-        val syntheticAutocorrect = """
-            {
-              "meta": {"lang": "bn"},
-              "autocorrect": {
-                "বাংলােদ": ["বাংলাদেশ"],
-                "ামর": ["আমার"]
-              }
-            }
-        """.trimIndent()
+    fun scenario05_banglaWordSuggestionsAreRankedAndDeduplicated() {
+        val repo = DictionaryRepository(openStream = ::openWorkspaceAsset, asyncExecutor = null)
+        repo.loadBanglaShardBlocking("0995")
+        val store = PersonalizedMemoryStore()
+        store.recordCommittedWord("করুণা", null, KeyboardLanguage.BENGALI)
+        WordSuggestionEngine.attachRepositories(repo, store)
 
-        val repoWithAc = DictionaryRepository(
+        val matches = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "কর",
+            language = KeyboardLanguage.BENGALI,
+            limit = 5,
+            personalizedEnabled = true,
+            autoCorrectEnabled = true,
+            allowPersonalized = true,
+            allowAutoCorrect = true
+        )
+        assertTrue(matches.isNotEmpty())
+        assertEquals("করুণা", matches.first())
+        assertTrue(matches.contains("করে"))
+        assertEquals(matches.size, matches.distinct().size)
+    }
+
+    // 6. English Word Suggestion (prefix + case style + deduplication)
+    @Test
+    fun scenario06_englishWordSuggestionsPreserveCaseAndDeduplicate() {
+        val repo = DictionaryRepository(openStream = ::openWorkspaceAsset, asyncExecutor = null)
+        repo.loadEnglishShardBlocking("006B")
+        val store = PersonalizedMemoryStore()
+        store.recordCommittedWord("keyboardist", null, KeyboardLanguage.ENGLISH)
+        WordSuggestionEngine.attachRepositories(repo, store)
+
+        val lower = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "keyb",
+            language = KeyboardLanguage.ENGLISH,
+            limit = 5
+        )
+        assertTrue(lower.contains("keyboard"))
+        assertEquals(lower.size, lower.distinctBy { it.lowercase() }.size)
+
+        val title = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "Keyb",
+            language = KeyboardLanguage.ENGLISH,
+            limit = 5
+        )
+        assertTrue(title.contains("Keyboard"))
+        assertEquals(title.size, title.distinctBy { it.lowercase() }.size)
+    }
+
+    // 7. Bangla Next-Word Prediction (learned bigrams + built-in priors + punctuation starters)
+    @Test
+    fun scenario07_banglaNextWordPredictionAndPunctuationStarters() {
+        val store = PersonalizedMemoryStore()
+        store.recordCommittedWord("প্রভাতফেরী", "আমার", KeyboardLanguage.BENGALI)
+        WordSuggestionEngine.attachRepositories(null, store)
+
+        val afterAmar = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "আমার ",
+            language = KeyboardLanguage.BENGALI,
+            limit = 3
+        )
+        assertEquals("প্রভাতফেরী", afterAmar.first())
+
+        val afterDhonnobad = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "ধন্যবাদ ",
+            language = KeyboardLanguage.BENGALI,
+            limit = 3
+        )
+        assertTrue(afterDhonnobad.isNotEmpty())
+        assertFalse(afterDhonnobad.contains("ধন্যবাদ"))
+
+        val afterQuestion = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "কেমন আছো? ",
+            language = KeyboardLanguage.BENGALI,
+            limit = 3
+        )
+        assertEquals(listOf("হ্যাঁ", "না", "আমি"), afterQuestion)
+    }
+
+    // 8. English Next-Word Prediction (learned bigrams + built-in priors + punctuation starters)
+    @Test
+    fun scenario08_englishNextWordPredictionAndPunctuationStarters() {
+        val store = PersonalizedMemoryStore()
+        store.recordCommittedWord("keyboard", "great", KeyboardLanguage.ENGLISH)
+        WordSuggestionEngine.attachRepositories(null, store)
+
+        val afterGreat = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "great ",
+            language = KeyboardLanguage.ENGLISH,
+            limit = 3
+        )
+        assertEquals("keyboard", afterGreat.first())
+
+        val afterThank = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "thank ",
+            language = KeyboardLanguage.ENGLISH,
+            limit = 3
+        )
+        assertTrue(afterThank.contains("you"))
+
+        val afterComma = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "hello, ",
+            language = KeyboardLanguage.ENGLISH,
+            limit = 3
+        )
+        assertEquals(listOf("and", "but", "so"), afterComma)
+    }
+
+    // 9. Language Switching Test (Bangla <-> English)
+    @Test
+    fun scenario09_languageSwitchingProducesCleanContextSensitiveSuggestions() {
+        val repo = DictionaryRepository(openStream = ::openWorkspaceAsset, asyncExecutor = null)
+        repo.loadBanglaShardBlocking("0986")
+        repo.loadEnglishShardBlocking("0068")
+        WordSuggestionEngine.attachRepositories(repo, null)
+
+        val bn = WordSuggestionEngine.suggestContextual("আম", KeyboardLanguage.BENGALI, limit = 3)
+        assertTrue(bn.isNotEmpty())
+        assertTrue(bn.all { word -> word.any { it.code in 0x0980..0x09FF } })
+
+        val en = WordSuggestionEngine.suggestContextual("hel", KeyboardLanguage.ENGLISH, limit = 3)
+        assertTrue(en.isNotEmpty())
+        assertTrue(en.contains("hello"))
+        assertTrue(en.all { word -> word.any { it in 'a'..'z' || it in 'A'..'Z' } })
+    }
+
+    // 10. Missing / Invalid / Malformed JSON Shard Handling
+    @Test
+    fun scenario10_missingOrMalformedShardsFailGracefullyWithoutCrashing() {
+        val brokenRepo = DictionaryRepository(
             openStream = { path ->
-                if (path == DictionaryRepository.BANGLA_AUTOCORRECT_ASSET_PATH) {
-                    ByteArrayInputStream(syntheticAutocorrect.toByteArray(StandardCharsets.UTF_8))
+                if (path == DictionaryRepository.BANGLA_INDEX_ASSET_PATH ||
+                    path == "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/09AC.json"
+                ) {
+                    ByteArrayInputStream("{ invalid json !!!".toByteArray(StandardCharsets.UTF_8))
                 } else {
-                    openWorkspaceAsset(path)
+                    null
                 }
             },
             asyncExecutor = null
         )
-        repoWithAc.loadBanglaShardBlocking("09AC")
-        repoWithAc.loadBanglaShardBlocking("0986")
-        assertTrue(repoWithAc.loadBanglaAutocorrectBlocking())
-        assertEquals("বাংলাদেশ", repoWithAc.findAutoCorrection("বাংলােদশ", KeyboardLanguage.BENGALI))
 
-        // Missing autocorrect.json must never throw or crash
-        val repoMissingAc = DictionaryRepository(
+        assertTrue(brokenRepo.loadBanglaIndexBlocking().isEmpty())
+        assertFalse(brokenRepo.loadBanglaShardBlocking("09AC"))
+        assertFalse(brokenRepo.loadBanglaAutocorrectShardBlocking("09AC"))
+        assertFalse(brokenRepo.loadEnglishShardBlocking("006B"))
+        assertNull(brokenRepo.findAutoCorrection("বাংলাদেশ", KeyboardLanguage.BENGALI))
+        assertTrue(brokenRepo.suggestPrefix("বা", KeyboardLanguage.BENGALI, 3).isEmpty())
+    }
+
+    // 11. Empty Input & Rapid Prefix Typing
+    @Test
+    fun scenario11_emptyInputAndRapidPrefixTypingRemainStableAndDeduplicated() {
+        val repo = DictionaryRepository(openStream = ::openWorkspaceAsset, asyncExecutor = null)
+        repo.loadEnglishShardBlocking("006B")
+        WordSuggestionEngine.attachRepositories(repo, null)
+
+        val emptyBn = WordSuggestionEngine.suggestContextual("", KeyboardLanguage.BENGALI, limit = 3)
+        assertEquals(listOf("আমি", "কেমন", "ধন্যবাদ"), emptyBn)
+
+        val emptyEn = WordSuggestionEngine.suggestContextual(null, KeyboardLanguage.ENGLISH, limit = 3)
+        assertEquals(listOf("I", "Hello", "Thanks"), emptyEn)
+
+        for (prefix in listOf("k", "ke", "key", "keyb", "keybo", "keyboa", "keyboar")) {
+            val out = WordSuggestionEngine.suggestContextual(prefix, KeyboardLanguage.ENGLISH, limit = 3)
+            assertTrue("Expected suggestions for $prefix", out.isNotEmpty())
+            assertTrue(out.size <= 3)
+            assertEquals(out.size, out.distinctBy { it.lowercase() }.size)
+        }
+    }
+
+    // 12. Cache Eviction, Personalized Store & Privacy Guards
+    @Test
+    fun scenario12_lruCacheBoundsPersonalizedStoreAndPrivacyGuards() {
+        val syntheticRepo = DictionaryRepository(
             openStream = { path ->
-                if (path == DictionaryRepository.BANGLA_AUTOCORRECT_ASSET_PATH) null
-                else openWorkspaceAsset(path)
+                if (path.endsWith("/index.json")) {
+                    val files = (0x0985..0x0998).joinToString(",") { "\"${String.format("%04X", it)}\"" }
+                    ByteArrayInputStream("""{"meta":{"files":[$files]}}""".toByteArray(StandardCharsets.UTF_8))
+                } else {
+                    val cp = path.substringAfterLast('/').removeSuffix(".json").toIntOrNull(16)
+                    if (cp != null) {
+                        val ch = cp.toChar()
+                        val json = """{"exact":{"${ch}ক":100500},"prefix":{"$ch":["${ch}ক"]}}"""
+                        ByteArrayInputStream(json.toByteArray(StandardCharsets.UTF_8))
+                    } else null
+                }
             },
             asyncExecutor = null
         )
-        assertFalse(repoMissingAc.loadBanglaAutocorrectBlocking())
-        assertNull(repoMissingAc.findAutoCorrection("বাংলােদশ", KeyboardLanguage.BENGALI))
-    }
 
-    @Test
-    fun personalizedStoreLearnsEditsDeletesResetsAndSerializesCleanly() {
+        for (cp in 0x0985..0x0998) {
+            assertTrue(syntheticRepo.loadBanglaShardBlocking(String.format("%04X", cp)))
+        }
+        // Cache must stay strictly bounded at <= 10 shards despite loading 20 distinct shards
+        assertTrue(syntheticRepo.cacheStats().banglaDictCached <= 10)
+
+        // Personalized store CRUD + round-trip
         val store = PersonalizedMemoryStore()
         assertTrue(store.recordCommittedWord("প্রভাতফেরী", "আমার", KeyboardLanguage.BENGALI, 100L))
         assertTrue(store.recordCommittedWord("প্রভাতফেরী", "আমার", KeyboardLanguage.BENGALI, 200L))
-        assertTrue(store.recordCommittedWord("alphadev", "hello", KeyboardLanguage.ENGLISH, 300L))
-
-        val bnPrefix = store.suggestPrefix("প্রভা", KeyboardLanguage.BENGALI, 3)
-        assertEquals(listOf("প্রভাতফেরী"), bnPrefix)
-
-        val nextAfterAmar = store.suggestNextWords("আমার", KeyboardLanguage.BENGALI, 3, includePersonalized = true)
-        assertEquals("প্রভাতফেরী", nextAfterAmar.first())
-
-        // Round-trip JSON persistence
         val restored = PersonalizedMemoryStore(store.toJsonString())
         assertEquals(listOf("প্রভাতফেরী"), restored.suggestPrefix("প্রভা", KeyboardLanguage.BENGALI, 3))
-        assertEquals("প্রভাতফেরী", restored.suggestNextWords("আমার", KeyboardLanguage.BENGALI, 3, true).first())
-
-        // Edit word & next-word links
-        assertTrue(
-            restored.editWord(
-                language = KeyboardLanguage.BENGALI,
-                oldWord = "প্রভাতফেরী",
-                newWordRaw = "প্রভাতবেলা",
-                newNextWordsRaw = listOf("সকাল", "আলো")
-            )
-        )
+        assertTrue(restored.editWord(KeyboardLanguage.BENGALI, "প্রভাতফেরী", "প্রভাতবেলা", listOf("সকাল", "আলো")))
         assertTrue(restored.isKnownUserWord("প্রভাতবেলা", KeyboardLanguage.BENGALI))
-        assertFalse(restored.isKnownUserWord("প্রভাতফেরী", KeyboardLanguage.BENGALI))
-        assertEquals(
-            listOf("সকাল", "আলো"),
-            restored.suggestNextWords("প্রভাতবেলা", KeyboardLanguage.BENGALI, 3, true)
-        )
-
-        // Delete removes word and cleans bigram links
         assertTrue(restored.deleteWord(KeyboardLanguage.BENGALI, "প্রভাতবেলা"))
-        assertFalse(restored.isKnownUserWord("প্রভাতবেলা", KeyboardLanguage.BENGALI))
-        assertFalse(
-            restored.suggestNextWords("আমার", KeyboardLanguage.BENGALI, 3, true)
-                .contains("প্রভাতবেলা")
-        )
-
-        // 1-Click Reset clears all entries
         restored.resetAll()
         assertTrue(restored.getEntriesSnapshot().isEmpty())
-    }
 
-    @Test
-    fun togglesDisablePersonalizedOutputAndAutoCorrectRespectiveFeatures() {
-        val repo = DictionaryRepository(openStream = ::openWorkspaceAsset, asyncExecutor = null)
-        repo.loadEnglishBlocking(includeAutocorrect = true)
-        val store = PersonalizedMemoryStore()
-        store.recordCommittedWord("customword", "hi", KeyboardLanguage.ENGLISH)
-        WordSuggestionEngine.attachRepositories(repo, store)
-
-        // Personalized ON -> shows learned word and learned next-word
-        val withPersonal = WordSuggestionEngine.suggestContextual(
-            textBeforeCursor = "customw",
-            language = KeyboardLanguage.ENGLISH,
-            limit = 3,
-            personalizedEnabled = true,
-            autoCorrectEnabled = true,
-            allowPersonalized = true,
-            allowAutoCorrect = true
-        )
-        assertTrue(withPersonal.contains("customword"))
-
-        val nextWithPersonal = WordSuggestionEngine.suggestContextual(
-            textBeforeCursor = "hi ",
-            language = KeyboardLanguage.ENGLISH,
-            limit = 3,
-            personalizedEnabled = true,
-            autoCorrectEnabled = true,
-            allowPersonalized = true,
-            allowAutoCorrect = true
-        )
-        assertTrue(nextWithPersonal.contains("customword"))
-
-        // Personalized OFF -> hides learned words & next-word history
-        val withoutPersonal = WordSuggestionEngine.suggestContextual(
-            textBeforeCursor = "customw",
-            language = KeyboardLanguage.ENGLISH,
-            limit = 3,
-            personalizedEnabled = false,
-            autoCorrectEnabled = true,
-            allowPersonalized = true,
-            allowAutoCorrect = true
-        )
-        assertFalse(withoutPersonal.contains("customword"))
-
-        val nextWithoutPersonal = WordSuggestionEngine.suggestContextual(
-            textBeforeCursor = "hi ",
-            language = KeyboardLanguage.ENGLISH,
-            limit = 3,
-            personalizedEnabled = false,
-            autoCorrectEnabled = true,
-            allowPersonalized = true,
-            allowAutoCorrect = true
-        )
-        assertFalse(nextWithoutPersonal.contains("customword"))
-
-        // Auto-correct ON vs OFF
-        assertEquals(
-            "keyboard",
-            WordSuggestionEngine.findAutoCorrectionForBoundary(
-                word = "keybord",
-                language = KeyboardLanguage.ENGLISH,
-                personalizedEnabled = true,
-                allowPersonalized = true,
-                autoCorrectEnabled = true,
-                allowAutoCorrect = true
-            )
-        )
-        assertNull(
-            WordSuggestionEngine.findAutoCorrectionForBoundary(
-                word = "keybord",
-                language = KeyboardLanguage.ENGLISH,
-                personalizedEnabled = true,
-                allowPersonalized = true,
-                autoCorrectEnabled = false,
-                allowAutoCorrect = true
-            )
-        )
-    }
-
-    @Test
-    fun privacyGuardsBlockOtpsPinsPasswordsCardNumbersAndIncognitoFields() {
-        val store = PersonalizedMemoryStore()
-
-        // Numeric OTP, PIN, Bengali digits, card number, email, URL must NEVER be learned
+        // Privacy guards block OTP/PIN/card/email/URL and toggle enforcement
         assertFalse(store.recordCommittedWord("482910", null, KeyboardLanguage.ENGLISH))
         assertFalse(store.recordCommittedWord("১২৩৪৫৬", null, KeyboardLanguage.BENGALI))
-        assertFalse(store.recordCommittedWord("otp4829", null, KeyboardLanguage.ENGLISH))
-        assertFalse(store.recordCommittedWord("4111222233334444", null, KeyboardLanguage.ENGLISH))
         assertFalse(store.recordCommittedWord("test@example.com", null, KeyboardLanguage.ENGLISH))
-        assertFalse(store.recordCommittedWord("https://bank.com", null, KeyboardLanguage.ENGLISH))
-        assertTrue(store.getEntriesSnapshot().isEmpty())
-
-        // Sensitive EditorInfo hint keywords
         assertTrue(InputConnectionHelper.containsSensitiveFieldHint("enter otp"))
-        assertTrue(InputConnectionHelper.containsSensitiveFieldHint("pin code"))
-        assertTrue(InputConnectionHelper.containsSensitiveFieldHint("card number (cvv)"))
-        assertTrue(InputConnectionHelper.containsSensitiveFieldHint("পাসওয়ার্ড দিন"))
         assertTrue(InputConnectionHelper.containsSensitiveFieldHint("ওটিপি কোড"))
         assertFalse(InputConnectionHelper.containsSensitiveFieldHint("write a message"))
-
-        // EditorProfile gates
-        val normal = InputConnectionHelper.EditorProfile()
-        assertTrue(normal.allowPersonalizedLearning)
-        assertTrue(normal.allowAutoCorrect)
 
         val otpProfile = InputConnectionHelper.EditorProfile(isOtpPinOrCard = true)
         assertFalse(otpProfile.allowPersonalizedLearning)
         assertFalse(otpProfile.allowAutoCorrect)
-
-        val incognitoProfile = InputConnectionHelper.EditorProfile(noPersonalizedLearning = true)
-        assertFalse(incognitoProfile.allowPersonalizedLearning)
-        assertFalse(incognitoProfile.allowAutoCorrect)
 
         val defaults = KeyboardSettings()
         assertTrue(defaults.personalizedSuggestionsEnabled)

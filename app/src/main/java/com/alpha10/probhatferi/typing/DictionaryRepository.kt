@@ -11,13 +11,16 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Thread-safe, zero-lag offline dictionary & SymSpell auto-correct engine for PROBHAT FERI.
+ * Thread-safe, lazy-loading offline sharded dictionary & SymSpell auto-correct engine for PROBHAT FERI.
  *
- * - Bangla: Lazy per-first-character Unicode shard loading from
- *   `probhatferi_dict/bangla/out/<HEX>.json` backed by a bounded LRU cache (8 shards max),
- *   plus lazy loading of `probhatferi_dict/bangla/out/autocorrect.json` when auto-correct is ON.
- * - English: Streams `probhatferi_dict/english/out/en_dict.json` once on a background thread
- *   and skips the autocorrect section unless auto-correct is enabled.
+ * Fully aligned with the sharded directory layout:
+ * - Bangla Dictionary: `probhatferi_dict/bangla/out/` (`index.json` + `<HEX>.json`)
+ * - Bangla Autocorrect: `probhatferi_dict/bangla/out/autocorrect/` (`index.json` + `<HEX>.json`)
+ * - English Dictionary: `probhatferi_dict/english/out/` (`index.json` + `<HEX>.json`)
+ * - English Autocorrect: `probhatferi_dict/english/out/autocorrect/` (`index.json` + `<HEX>.json` + `_other.json`)
+ *
+ * All four stores use on-demand background loading, duplicate request prevention, and bounded
+ * LRU caches so mobile RAM stays low while typing remains lag-free.
  */
 class DictionaryRepository(
     private val openStream: (assetPath: String) -> InputStream?,
@@ -30,57 +33,213 @@ class DictionaryRepository(
         val prefix: Map<String, List<String>>
     )
 
-    private val banglaIndexLoaded = AtomicBoolean(false)
-    @Volatile
-    private var banglaAvailableHexFiles: Set<String> = emptySet()
+    data class CacheStats(
+        val banglaDictCached: Int,
+        val englishDictCached: Int,
+        val banglaAutocorrectCached: Int,
+        val englishAutocorrectCached: Int
+    )
 
-    private val banglaShardLru: MutableMap<String, DictionaryShard> = Collections.synchronizedMap(
-        object : LinkedHashMap<String, DictionaryShard>(12, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, DictionaryShard>?): Boolean {
-                return size > MAX_CACHED_BANGLA_SHARDS
+    private inner class ShardedStore<T : Any>(
+        private val dirPath: String,
+        private val maxCacheSize: Int,
+        private val parser: (InputStream) -> T?
+    ) {
+        private val indexLoaded = AtomicBoolean(false)
+        private val indexInFlight = AtomicBoolean(false)
+        @Volatile
+        private var availableIds: Set<String> = emptySet()
+
+        private val lruCache: MutableMap<String, T> = Collections.synchronizedMap(
+            object : LinkedHashMap<String, T>(maxCacheSize + 4, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, T>?): Boolean {
+                    return size > maxCacheSize
+                }
+            }
+        )
+        private val inFlight = ConcurrentHashMap.newKeySet<String>()
+        private val missingIds = ConcurrentHashMap.newKeySet<String>()
+
+        fun ensureIndexAsync() {
+            if (indexLoaded.get()) return
+            if (indexInFlight.compareAndSet(false, true)) {
+                dispatchAsync {
+                    try {
+                        loadIndexBlocking()
+                    } finally {
+                        indexInFlight.set(false)
+                    }
+                }
             }
         }
-    )
-    private val banglaShardInFlight = ConcurrentHashMap.newKeySet<String>()
-    private val banglaMissingShards = ConcurrentHashMap.newKeySet<String>()
 
-    @Volatile
-    private var banglaAutocorrectLoaded = false
-    private val banglaAutocorrectInFlight = AtomicBoolean(false)
-    @Volatile
-    private var banglaAutocorrect: Map<String, List<String>> = emptyMap()
-
-    @Volatile
-    private var englishShard: DictionaryShard? = null
-    @Volatile
-    private var englishAutocorrectLoaded = false
-    @Volatile
-    private var englishAutocorrect: Map<String, List<String>> = emptyMap()
-    private val englishLoadInFlight = AtomicBoolean(false)
-    private val englishAutocorrectInFlight = AtomicBoolean(false)
-
-    fun preloadBaseAsync(autoCorrectEnabled: Boolean) {
-        ensureBanglaIndexAsync()
-        ensureEnglishLoadedAsync(needAutocorrect = autoCorrectEnabled)
-        if (autoCorrectEnabled) {
-            ensureBanglaAutocorrectAsync()
+        fun loadIndexBlocking(): Set<String> {
+            if (!indexLoaded.get()) {
+                val parsed = runCatching {
+                    openStream("$dirPath/index.json")?.use { stream ->
+                        StreamingDictionaryParser.parseIndexFiles(stream)
+                    }
+                }.getOrNull()
+                if (parsed != null) {
+                    availableIds = parsed.mapTo(HashSet(parsed.size * 2)) { normalizeShardId(it) }
+                }
+                indexLoaded.set(true)
+            }
+            return availableIds
         }
+
+        fun hasOtherShard(): Boolean = availableIds.contains(OTHER_SHARD_ID)
+
+        fun isKnownAvailableOrUnchecked(shardId: String): Boolean {
+            if (!indexLoaded.get()) return true
+            val known = availableIds
+            return known.isEmpty() || known.contains(shardId)
+        }
+
+        fun getCached(shardId: String): T? = lruCache[shardId]
+
+        fun cachedSize(): Int = lruCache.size
+
+        fun getOrTriggerAsync(shardId: String): T? {
+            lruCache[shardId]?.let { return it }
+            if (missingIds.contains(shardId)) return null
+
+            if (!indexLoaded.get()) {
+                ensureIndexAsync()
+            } else if (availableIds.isNotEmpty() && !availableIds.contains(shardId)) {
+                missingIds.add(shardId)
+                return null
+            }
+
+            if (inFlight.add(shardId)) {
+                dispatchAsync {
+                    try {
+                        val loaded = loadBlocking(shardId)
+                        if (loaded) {
+                            onAsyncUpdate?.invoke()
+                        }
+                    } finally {
+                        inFlight.remove(shardId)
+                    }
+                }
+            }
+            return lruCache[shardId]
+        }
+
+        fun loadBlocking(rawShardId: String): Boolean {
+            val shardId = normalizeShardId(rawShardId)
+            if (lruCache[shardId] != null) return true
+            if (missingIds.contains(shardId)) return false
+
+            if (!indexLoaded.get()) {
+                loadIndexBlocking()
+            }
+            if (availableIds.isNotEmpty() && !availableIds.contains(shardId)) {
+                missingIds.add(shardId)
+                return false
+            }
+
+            val parsed = runCatching {
+                openStream("$dirPath/$shardId.json")?.use { stream ->
+                    parser(stream)
+                }
+            }.getOrNull()
+
+            return if (parsed != null) {
+                lruCache[shardId] = parsed
+                true
+            } else {
+                missingIds.add(shardId)
+                false
+            }
+        }
+    }
+
+    private val banglaDictStore = ShardedStore(
+        dirPath = BANGLA_OUT_DIR,
+        maxCacheSize = MAX_CACHED_DICT_SHARDS
+    ) { stream ->
+        val parsed = StreamingDictionaryParser.parseDictionaryStream(
+            inputStream = stream,
+            loadExactAndPrefix = true,
+            loadAutocorrect = false
+        )
+        if (parsed.exact.isNotEmpty() || parsed.prefix.isNotEmpty()) {
+            DictionaryShard(parsed.exact, parsed.prefix)
+        } else {
+            null
+        }
+    }
+
+    private val englishDictStore = ShardedStore(
+        dirPath = ENGLISH_OUT_DIR,
+        maxCacheSize = MAX_CACHED_DICT_SHARDS
+    ) { stream ->
+        val parsed = StreamingDictionaryParser.parseDictionaryStream(
+            inputStream = stream,
+            loadExactAndPrefix = true,
+            loadAutocorrect = false
+        )
+        if (parsed.exact.isNotEmpty() || parsed.prefix.isNotEmpty()) {
+            DictionaryShard(parsed.exact, parsed.prefix)
+        } else {
+            null
+        }
+    }
+
+    private val banglaAutocorrectStore = ShardedStore(
+        dirPath = BANGLA_AUTOCORRECT_DIR,
+        maxCacheSize = MAX_CACHED_AUTOCORRECT_SHARDS
+    ) { stream ->
+        val parsed = StreamingDictionaryParser.parseDictionaryStream(
+            inputStream = stream,
+            loadExactAndPrefix = false,
+            loadAutocorrect = true
+        )
+        parsed.autocorrect.takeIf { it.isNotEmpty() }
+    }
+
+    private val englishAutocorrectStore = ShardedStore(
+        dirPath = ENGLISH_AUTOCORRECT_DIR,
+        maxCacheSize = MAX_CACHED_AUTOCORRECT_SHARDS
+    ) { stream ->
+        val parsed = StreamingDictionaryParser.parseDictionaryStream(
+            inputStream = stream,
+            loadExactAndPrefix = false,
+            loadAutocorrect = true
+        )
+        parsed.autocorrect.takeIf { it.isNotEmpty() }
     }
 
     /**
-     * Synchronous load helper intended for unit tests or controlled initialization.
+     * Preloads only lightweight `index.json` manifests (never loads all shard files into RAM).
      */
-    fun loadEnglishBlocking(includeAutocorrect: Boolean = true): Boolean {
-        return loadEnglishInternal(includeAutocorrect)
+    fun preloadBaseAsync(autoCorrectEnabled: Boolean) {
+        banglaDictStore.ensureIndexAsync()
+        englishDictStore.ensureIndexAsync()
+        if (autoCorrectEnabled) {
+            banglaAutocorrectStore.ensureIndexAsync()
+            englishAutocorrectStore.ensureIndexAsync()
+        }
     }
 
-    fun loadBanglaShardBlocking(hexId: String): Boolean {
-        return loadBanglaShardInternal(hexId.uppercase(Locale.US))
-    }
+    fun cacheStats(): CacheStats = CacheStats(
+        banglaDictCached = banglaDictStore.cachedSize(),
+        englishDictCached = englishDictStore.cachedSize(),
+        banglaAutocorrectCached = banglaAutocorrectStore.cachedSize(),
+        englishAutocorrectCached = englishAutocorrectStore.cachedSize()
+    )
 
-    fun loadBanglaAutocorrectBlocking(): Boolean {
-        return loadBanglaAutocorrectInternal()
-    }
+    // Synchronous test & controlled-init helpers
+    fun loadBanglaIndexBlocking(): Set<String> = banglaDictStore.loadIndexBlocking()
+    fun loadBanglaAutocorrectIndexBlocking(): Set<String> = banglaAutocorrectStore.loadIndexBlocking()
+    fun loadEnglishIndexBlocking(): Set<String> = englishDictStore.loadIndexBlocking()
+    fun loadEnglishAutocorrectIndexBlocking(): Set<String> = englishAutocorrectStore.loadIndexBlocking()
+
+    fun loadBanglaShardBlocking(shardId: String): Boolean = banglaDictStore.loadBlocking(shardId)
+    fun loadBanglaAutocorrectShardBlocking(shardId: String): Boolean = banglaAutocorrectStore.loadBlocking(shardId)
+    fun loadEnglishShardBlocking(shardId: String): Boolean = englishDictStore.loadBlocking(shardId)
+    fun loadEnglishAutocorrectShardBlocking(shardId: String): Boolean = englishAutocorrectStore.loadBlocking(shardId)
 
     fun suggestPrefix(prefix: String, language: KeyboardLanguage, limit: Int): List<String> {
         if (prefix.isEmpty() || limit <= 0) return emptyList()
@@ -94,13 +253,17 @@ class DictionaryRepository(
         if (word.isEmpty()) return false
         return when (language) {
             KeyboardLanguage.BENGALI -> {
-                val shard = getOrTriggerBanglaShard(word) ?: return false
-                shard.exact.containsKey(word)
+                val normalized = normalizeBanglaForDict(word)
+                val shardId = resolveBanglaShardId(normalized, banglaDictStore.hasOtherShard()) ?: return false
+                val shard = banglaDictStore.getOrTriggerAsync(shardId) ?: return false
+                shard.exact.containsKey(normalized)
             }
             KeyboardLanguage.ENGLISH -> {
-                val en = getOrTriggerEnglish(needAutocorrect = false) ?: return false
                 val lower = word.lowercase(Locale.US)
-                en.exact.containsKey(word) || en.exact.containsKey(lower)
+                val shardId = resolveEnglishShardId(lower, allowOtherFallback = englishDictStore.hasOtherShard())
+                    ?: return false
+                val shard = englishDictStore.getOrTriggerAsync(shardId) ?: return false
+                shard.exact.containsKey(lower) || shard.exact.containsKey(word)
             }
         }
     }
@@ -109,14 +272,16 @@ class DictionaryRepository(
         if (word.isEmpty()) return 0
         return when (language) {
             KeyboardLanguage.BENGALI -> {
-                val hex = toBanglaShardHex(word) ?: return 0
-                val shard = banglaShardLru[hex] ?: return 0
-                shard.exact[word] ?: 0
+                val normalized = normalizeBanglaForDict(word)
+                val shardId = resolveBanglaShardId(normalized, banglaDictStore.hasOtherShard()) ?: return 0
+                banglaDictStore.getCached(shardId)?.exact?.get(normalized) ?: 0
             }
             KeyboardLanguage.ENGLISH -> {
-                val en = englishShard ?: return 0
                 val lower = word.lowercase(Locale.US)
-                en.exact[word] ?: en.exact[lower] ?: 0
+                val shardId = resolveEnglishShardId(lower, allowOtherFallback = englishDictStore.hasOtherShard())
+                    ?: return 0
+                val shard = englishDictStore.getCached(shardId) ?: return 0
+                shard.exact[lower] ?: shard.exact[word] ?: 0
             }
         }
     }
@@ -142,55 +307,77 @@ class DictionaryRepository(
     ): List<String> {
         if (limit <= 0 || !isEligibleForAutoCorrect(word, language)) return emptyList()
 
-        val normalized = if (language == KeyboardLanguage.ENGLISH) {
-            word.lowercase(Locale.US)
-        } else {
-            word
+        val normalized = when (language) {
+            KeyboardLanguage.ENGLISH -> word.lowercase(Locale.US)
+            KeyboardLanguage.BENGALI -> normalizeBanglaForDict(word)
         }
 
         if (isUserKnownWord(word) || isUserKnownWord(normalized)) return emptyList()
-        if (isKnownWord(word, language)) return emptyList()
 
-        val autocorrectMap: Map<String, List<String>>
-        val exactLookup: (String) -> Int
-        when (language) {
-            KeyboardLanguage.ENGLISH -> {
-                val en = getOrTriggerEnglish(needAutocorrect = true) ?: return emptyList()
-                if (!englishAutocorrectLoaded) {
-                    ensureEnglishAutocorrectAsync()
-                    return emptyList()
-                }
-                autocorrectMap = englishAutocorrect
-                exactLookup = { cand -> en.exact[cand] ?: 0 }
-            }
-            KeyboardLanguage.BENGALI -> {
-                if (!banglaAutocorrectLoaded) {
-                    ensureBanglaAutocorrectAsync()
-                    return emptyList()
-                }
-                autocorrectMap = banglaAutocorrect
-                val shard = getOrTriggerBanglaShard(normalized)
-                exactLookup = { cand ->
-                    val firstHex = toBanglaShardHex(cand)
-                    if (firstHex != null) {
-                        banglaShardLru[firstHex]?.exact?.get(cand) ?: 0
-                    } else {
-                        shard?.exact?.get(cand) ?: 0
-                    }
-                }
-            }
+        // Ensure index metadata is loaded (or loading in background)
+        val dictStore = if (language == KeyboardLanguage.BENGALI) banglaDictStore else englishDictStore
+        val acStore = if (language == KeyboardLanguage.BENGALI) banglaAutocorrectStore else englishAutocorrectStore
+
+        val primaryDictId = resolveShardId(normalized, language, dictStore.hasOtherShard())
+        val primaryDictShard = primaryDictId?.let { dictStore.getOrTriggerAsync(it) }
+        val knownWordFreq = primaryDictShard?.exact?.get(normalized) ?: 0
+
+        if (language == KeyboardLanguage.ENGLISH) {
+            if (knownWordFreq > 0) return emptyList()
+        } else {
+            // Verified Bangla words (>= 100,000) are never overridden by auto-correct.
+            // Rare uncleaned corpus typos (< 100,000) may only be overridden by a distance-1 high-frequency real word.
+            if (knownWordFreq >= BANGLA_VERIFIED_WORD_MIN_FREQ) return emptyList()
+        }
+        val requireHighConfidenceBanglaOverride =
+            language == KeyboardLanguage.BENGALI && knownWordFreq in 1 until BANGLA_VERIFIED_WORD_MIN_FREQ
+
+        val primaryAcId = resolveShardId(normalized, language, allowOtherFallback = true)
+        val primaryAcMap = primaryAcId?.let { acStore.getOrTriggerAsync(it) }
+
+        val secondaryTail = if (normalized.length >= 2) normalized.substring(1) else ""
+        val secondaryAcId = if (secondaryTail.isNotEmpty()) {
+            resolveShardId(secondaryTail, language, allowOtherFallback = true)
+        } else {
+            null
+        }
+        val secondaryAcMap = if (secondaryAcId != null && secondaryAcId != primaryAcId) {
+            acStore.getOrTriggerAsync(secondaryAcId)
+        } else {
+            primaryAcMap
         }
 
-        if (autocorrectMap.isEmpty()) return emptyList()
+        val otherAcMap = if (language == KeyboardLanguage.ENGLISH &&
+            secondaryTail.startsWith('\'') &&
+            acStore.isKnownAvailableOrUnchecked(OTHER_SHARD_ID)
+        ) {
+            acStore.getOrTriggerAsync(OTHER_SHARD_ID)
+        } else {
+            null
+        }
+
+        if (primaryAcMap.isNullOrEmpty() && secondaryAcMap.isNullOrEmpty() && otherAcMap.isNullOrEmpty()) {
+            return emptyList()
+        }
+
+        val exactLookup: (String) -> Int = { cand ->
+            val candId = resolveShardId(cand, language, dictStore.hasOtherShard())
+            if (candId == primaryDictId) {
+                primaryDictShard?.exact?.get(cand) ?: 0
+            } else if (candId != null) {
+                dictStore.getCached(candId)?.exact?.get(cand) ?: 0
+            } else {
+                0
+            }
+        }
 
         val maxDist = if (normalized.length <= 4) 1 else 2
         val ranked = LinkedHashMap<String, ScoredCandidate>(16)
 
         fun considerCandidate(candidateRaw: String, corpusListRankBonus: Int) {
-            val candidate = if (language == KeyboardLanguage.ENGLISH) {
-                candidateRaw.lowercase(Locale.US)
-            } else {
-                candidateRaw
+            val candidate = when (language) {
+                KeyboardLanguage.ENGLISH -> candidateRaw.lowercase(Locale.US)
+                KeyboardLanguage.BENGALI -> normalizeBanglaForDict(candidateRaw)
             }
             if (candidate == normalized || candidate.length < 2) return
             val dist = damerauLevenshtein(normalized, candidate)
@@ -198,11 +385,13 @@ class DictionaryRepository(
             if (kotlin.math.abs(candidate.length - normalized.length) > maxDist) return
 
             val freq = exactLookup(candidate)
+            if (requireHighConfidenceBanglaOverride) {
+                if (dist != 1 || freq < BANGLA_OVERRIDE_CANDIDATE_MIN_FREQ) return
+            }
             if (dist == 2 && language == KeyboardLanguage.ENGLISH && freq in 1..499) {
                 return
             }
 
-            // Prefer smaller edit distance overwhelmingly; break ties using frequency and index rank.
             val distanceScore = (3 - dist).toLong() * 1_000_000_000L
             val freqScore = freq.toLong().coerceAtLeast(1L)
             val bonusScore = corpusListRankBonus.toLong() * 500L
@@ -214,8 +403,8 @@ class DictionaryRepository(
             }
         }
 
-        // 1. Direct lookup: catches 1 missing character in typed word
-        autocorrectMap[normalized]?.forEachIndexed { idx, cand ->
+        // 1. Direct lookup: catches missing characters & corpus typo aliases
+        primaryAcMap?.get(normalized)?.forEachIndexed { idx, cand ->
             considerCandidate(cand, corpusListRankBonus = (12 - idx).coerceAtLeast(1))
         }
 
@@ -224,12 +413,17 @@ class DictionaryRepository(
             val del = normalized.removeRange(i, i + 1)
             if (del.isEmpty()) continue
 
-            // Direct exact hit (catches 1 extra inserted character in typed word)
+            // Direct exact hit (catches extra inserted character) — only when autocorrect DB is active
             if (exactLookup(del) > 0) {
                 considerCandidate(del, corpusListRankBonus = 15)
             }
 
-            autocorrectMap[del]?.forEachIndexed { idx, cand ->
+            val mapForDel = if (i == 0) {
+                if (del.startsWith('\'') && otherAcMap != null) otherAcMap else secondaryAcMap
+            } else {
+                primaryAcMap
+            }
+            mapForDel?.get(del)?.forEachIndexed { idx, cand ->
                 considerCandidate(cand, corpusListRankBonus = (10 - idx).coerceAtLeast(1))
             }
         }
@@ -243,20 +437,24 @@ class DictionaryRepository(
     }
 
     private fun suggestBanglaPrefix(prefix: String, limit: Int): List<String> {
-        val shard = getOrTriggerBanglaShard(prefix) ?: return emptyList()
+        val normalized = normalizeBanglaForDict(prefix)
+        val shardId = resolveBanglaShardId(normalized, banglaDictStore.hasOtherShard()) ?: return emptyList()
+        val shard = banglaDictStore.getOrTriggerAsync(shardId) ?: return emptyList()
         return queryShardPrefix(
             shard = shard,
-            normalizedPrefix = prefix,
+            normalizedPrefix = normalized,
             exactMatchExcluded = true,
             limit = limit
         )
     }
 
     private fun suggestEnglishPrefix(prefix: String, limit: Int): List<String> {
-        val en = getOrTriggerEnglish(needAutocorrect = false) ?: return emptyList()
         val lower = prefix.lowercase(Locale.US)
+        val shardId = resolveEnglishShardId(lower, allowOtherFallback = englishDictStore.hasOtherShard())
+            ?: return emptyList()
+        val shard = englishDictStore.getOrTriggerAsync(shardId) ?: return emptyList()
         val rawMatches = queryShardPrefix(
-            shard = en,
+            shard = shard,
             normalizedPrefix = lower,
             exactMatchExcluded = true,
             limit = limit
@@ -304,7 +502,6 @@ class DictionaryRepository(
         }
 
         if (seen.size < limit) {
-            // Fallback scan over exact words in this shard (fast single-pass top-K)
             val extra = ArrayList<Pair<String, Int>>(limit * 2)
             for ((word, freq) in shard.exact) {
                 if (exactMatchExcluded && word == normalizedPrefix) continue
@@ -322,171 +519,6 @@ class DictionaryRepository(
         }
 
         return seen.toList()
-    }
-
-    private fun getOrTriggerBanglaShard(word: String): DictionaryShard? {
-        val hex = toBanglaShardHex(word) ?: return null
-        banglaShardLru[hex]?.let { return it }
-        if (banglaMissingShards.contains(hex)) return null
-
-        val knownSet = banglaAvailableHexFiles
-        if (banglaIndexLoaded.get() && knownSet.isNotEmpty() && !knownSet.contains(hex)) {
-            banglaMissingShards.add(hex)
-            return null
-        }
-
-        if (banglaShardInFlight.add(hex)) {
-            dispatchAsync {
-                try {
-                    val ok = loadBanglaShardInternal(hex)
-                    if (ok) onAsyncUpdate?.invoke()
-                } finally {
-                    banglaShardInFlight.remove(hex)
-                }
-            }
-        }
-        return banglaShardLru[hex]
-    }
-
-    private fun getOrTriggerEnglish(needAutocorrect: Boolean): DictionaryShard? {
-        val cached = englishShard
-        if (cached != null) return cached
-        ensureEnglishLoadedAsync(needAutocorrect)
-        return englishShard
-    }
-
-    private fun ensureBanglaIndexAsync() {
-        if (banglaIndexLoaded.get()) return
-        dispatchAsync {
-            if (banglaIndexLoaded.compareAndSet(false, true)) {
-                runCatching {
-                    openStream(BANGLA_INDEX_ASSET_PATH)?.use { stream ->
-                        banglaAvailableHexFiles = StreamingDictionaryParser.parseBanglaIndexFiles(stream)
-                    }
-                }
-            }
-        }
-    }
-
-    private fun ensureEnglishLoadedAsync(needAutocorrect: Boolean) {
-        if (englishShard != null) {
-            if (needAutocorrect && !englishAutocorrectLoaded) {
-                ensureEnglishAutocorrectAsync()
-            }
-            return
-        }
-        if (englishLoadInFlight.compareAndSet(false, true)) {
-            dispatchAsync {
-                try {
-                    if (loadEnglishInternal(includeAutocorrect = needAutocorrect)) {
-                        onAsyncUpdate?.invoke()
-                    }
-                } finally {
-                    englishLoadInFlight.set(false)
-                }
-            }
-        }
-    }
-
-    private fun ensureEnglishAutocorrectAsync() {
-        if (englishAutocorrectLoaded) return
-        if (englishAutocorrectInFlight.compareAndSet(false, true)) {
-            dispatchAsync {
-                try {
-                    val loaded = runCatching {
-                        openStream(ENGLISH_DICT_ASSET_PATH)?.use { stream ->
-                            val parsed = StreamingDictionaryParser.parseDictionaryStream(
-                                inputStream = stream,
-                                loadExactAndPrefix = englishShard == null,
-                                loadAutocorrect = true
-                            )
-                            if (englishShard == null && parsed.exact.isNotEmpty()) {
-                                englishShard = DictionaryShard(parsed.exact, parsed.prefix)
-                            }
-                            englishAutocorrect = parsed.autocorrect
-                            englishAutocorrectLoaded = true
-                            true
-                        } ?: false
-                    }.getOrDefault(false)
-                    if (loaded) onAsyncUpdate?.invoke()
-                } finally {
-                    englishAutocorrectInFlight.set(false)
-                }
-            }
-        }
-    }
-
-    private fun ensureBanglaAutocorrectAsync() {
-        if (banglaAutocorrectLoaded) return
-        if (banglaAutocorrectInFlight.compareAndSet(false, true)) {
-            dispatchAsync {
-                try {
-                    if (loadBanglaAutocorrectInternal()) {
-                        onAsyncUpdate?.invoke()
-                    }
-                } finally {
-                    banglaAutocorrectInFlight.set(false)
-                }
-            }
-        }
-    }
-
-    private fun loadEnglishInternal(includeAutocorrect: Boolean): Boolean {
-        return runCatching {
-            openStream(ENGLISH_DICT_ASSET_PATH)?.use { stream ->
-                val parsed = StreamingDictionaryParser.parseDictionaryStream(
-                    inputStream = stream,
-                    loadExactAndPrefix = true,
-                    loadAutocorrect = includeAutocorrect
-                )
-                englishShard = DictionaryShard(parsed.exact, parsed.prefix)
-                if (includeAutocorrect) {
-                    englishAutocorrect = parsed.autocorrect
-                    englishAutocorrectLoaded = true
-                }
-                true
-            } ?: false
-        }.getOrDefault(false)
-    }
-
-    private fun loadBanglaShardInternal(hex: String): Boolean {
-        val loaded = runCatching {
-            openStream("$BANGLA_OUT_DIR/$hex.json")?.use { stream ->
-                val parsed = StreamingDictionaryParser.parseDictionaryStream(
-                    inputStream = stream,
-                    loadExactAndPrefix = true,
-                    loadAutocorrect = false
-                )
-                if (parsed.exact.isNotEmpty() || parsed.prefix.isNotEmpty()) {
-                    banglaShardLru[hex] = DictionaryShard(parsed.exact, parsed.prefix)
-                    true
-                } else {
-                    false
-                }
-            } ?: false
-        }.getOrDefault(false)
-
-        if (!loaded) {
-            banglaMissingShards.add(hex)
-        }
-        return loaded
-    }
-
-    private fun loadBanglaAutocorrectInternal(): Boolean {
-        val result = runCatching {
-            openStream(BANGLA_AUTOCORRECT_ASSET_PATH)?.use { stream ->
-                val parsed = StreamingDictionaryParser.parseDictionaryStream(
-                    inputStream = stream,
-                    loadExactAndPrefix = false,
-                    loadAutocorrect = true
-                )
-                banglaAutocorrect = parsed.autocorrect
-                true
-            } ?: false
-        }.getOrDefault(false)
-        // Mark loaded even if asset file wasn't bundled/found, so we don't spin trying on every keystroke.
-        banglaAutocorrectLoaded = true
-        return result && banglaAutocorrect.isNotEmpty()
     }
 
     private fun dispatchAsync(task: () -> Unit) {
@@ -507,9 +539,20 @@ class DictionaryRepository(
     companion object {
         const val BANGLA_OUT_DIR = "probhatferi_dict/bangla/out"
         const val BANGLA_INDEX_ASSET_PATH = "$BANGLA_OUT_DIR/index.json"
-        const val BANGLA_AUTOCORRECT_ASSET_PATH = "$BANGLA_OUT_DIR/autocorrect.json"
-        const val ENGLISH_DICT_ASSET_PATH = "probhatferi_dict/english/out/en_dict.json"
-        private const val MAX_CACHED_BANGLA_SHARDS = 8
+        const val BANGLA_AUTOCORRECT_DIR = "$BANGLA_OUT_DIR/autocorrect"
+        const val BANGLA_AUTOCORRECT_INDEX_ASSET_PATH = "$BANGLA_AUTOCORRECT_DIR/index.json"
+
+        const val ENGLISH_OUT_DIR = "probhatferi_dict/english/out"
+        const val ENGLISH_INDEX_ASSET_PATH = "$ENGLISH_OUT_DIR/index.json"
+        const val ENGLISH_AUTOCORRECT_DIR = "$ENGLISH_OUT_DIR/autocorrect"
+        const val ENGLISH_AUTOCORRECT_INDEX_ASSET_PATH = "$ENGLISH_AUTOCORRECT_DIR/index.json"
+
+        const val OTHER_SHARD_ID = "_other"
+
+        private const val MAX_CACHED_DICT_SHARDS = 10
+        private const val MAX_CACHED_AUTOCORRECT_SHARDS = 10
+        private const val BANGLA_VERIFIED_WORD_MIN_FREQ = 100_000
+        private const val BANGLA_OVERRIDE_CANDIDATE_MIN_FREQ = 105_000
 
         private fun defaultExecutor(): ExecutorService {
             return Executors.newSingleThreadExecutor { runnable ->
@@ -531,10 +574,70 @@ class DictionaryRepository(
             )
         }
 
+        /**
+         * Normalizes precomposed Bangla nukta letters (ড়, ঢ়, য়) into the decomposed form
+         * (ড+়, ঢ+়, য+়) used across Probhat Feri's keyboard layout and sharded assets.
+         */
+        fun normalizeBanglaForDict(text: String): String {
+            var needsNorm = false
+            for (ch in text) {
+                if (ch == '\u09DC' || ch == '\u09DD' || ch == '\u09DF') {
+                    needsNorm = true
+                    break
+                }
+            }
+            if (!needsNorm) return text
+            val sb = StringBuilder(text.length + 2)
+            for (ch in text) {
+                when (ch) {
+                    '\u09DC' -> sb.append('\u09A1').append('\u09BC')
+                    '\u09DD' -> sb.append('\u09A2').append('\u09BC')
+                    '\u09DF' -> sb.append('\u09AF').append('\u09BC')
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
+        }
+
+        fun normalizeShardId(rawId: String): String {
+            val trimmed = rawId.trim().removeSuffix(".json")
+            return if (trimmed.equals(OTHER_SHARD_ID, ignoreCase = true)) {
+                OTHER_SHARD_ID
+            } else {
+                trimmed.uppercase(Locale.US)
+            }
+        }
+
         fun toBanglaShardHex(word: String): String? {
-            val first = word.firstOrNull() ?: return null
+            val normalized = normalizeBanglaForDict(word)
+            val first = normalized.firstOrNull() ?: return null
             if (first.code !in 0x0980..0x09FF) return null
             return String.format(Locale.US, "%04X", first.code)
+        }
+
+        fun resolveBanglaShardId(word: String, allowOtherFallback: Boolean = false): String? {
+            toBanglaShardHex(word)?.let { return it }
+            return if (allowOtherFallback && word.isNotEmpty()) OTHER_SHARD_ID else null
+        }
+
+        fun resolveEnglishShardId(word: String, allowOtherFallback: Boolean = false): String? {
+            val first = word.firstOrNull() ?: return null
+            val lower = first.lowercaseChar()
+            if (lower in 'a'..'z') {
+                return String.format(Locale.US, "%04X", lower.code)
+            }
+            return if (allowOtherFallback) OTHER_SHARD_ID else null
+        }
+
+        fun resolveShardId(
+            word: String,
+            language: KeyboardLanguage,
+            allowOtherFallback: Boolean = false
+        ): String? {
+            return when (language) {
+                KeyboardLanguage.BENGALI -> resolveBanglaShardId(word, allowOtherFallback)
+                KeyboardLanguage.ENGLISH -> resolveEnglishShardId(word, allowOtherFallback)
+            }
         }
 
         fun isEligibleForAutoCorrect(word: String, language: KeyboardLanguage): Boolean {
@@ -562,7 +665,8 @@ class DictionaryRepository(
                 // Do not touch short ALL-CAPS acronyms like "USA", "API", "BTRC", "HTML"
                 if (allUpper && word.length <= 5) return false
             } else {
-                for (ch in word) {
+                val normalized = normalizeBanglaForDict(word)
+                for (ch in normalized) {
                     if (ch.code !in 0x0980..0x09FF) return false
                 }
             }
