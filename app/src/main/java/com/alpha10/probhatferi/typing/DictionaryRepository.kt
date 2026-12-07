@@ -351,12 +351,15 @@ class DictionaryRepository(
         if (language == KeyboardLanguage.ENGLISH) {
             if (knownWordFreq > 0) return emptyList()
         } else {
-            // Verified Bangla words (>= 100,000) are never overridden by auto-correct.
-            // Rare uncleaned corpus typos (< 100,000) may only be overridden by a distance-1 high-frequency real word.
-            if (knownWordFreq >= BANGLA_VERIFIED_WORD_MIN_FREQ) return emptyList()
+            // Verified Bangla words (>= 100,015) are never overridden by auto-correct.
+            // Rare corpus noise (< 100,000) or ultra-rare uncleaned Wikipedia typos (100,000..100,014)
+            // may only be overridden by a strongly higher-frequency distance-1 real word.
+            if (knownWordFreq >= BANGLA_ULTRA_RARE_NOISE_MAX_FREQ) return emptyList()
         }
         val requireHighConfidenceBanglaOverride =
             language == KeyboardLanguage.BENGALI && knownWordFreq in 1 until BANGLA_VERIFIED_WORD_MIN_FREQ
+        val requireDominantBanglaOverride =
+            language == KeyboardLanguage.BENGALI && knownWordFreq in BANGLA_VERIFIED_WORD_MIN_FREQ until BANGLA_ULTRA_RARE_NOISE_MAX_FREQ
 
         val primaryAcId = resolveShardId(normalized, language, allowOtherFallback = true)
         val primaryAcMap = primaryAcId?.let { acStore.getOrTriggerAsync(it) }
@@ -397,6 +400,17 @@ class DictionaryRepository(
             }
         }
 
+        val cachedExactLookup: (String) -> Int = { cand ->
+            val candId = resolveShardId(cand, language, dictStore.hasOtherShard())
+            if (candId == primaryDictId) {
+                primaryDictShard?.exact?.get(cand) ?: 0
+            } else if (candId != null) {
+                dictStore.getCached(candId)?.exact?.get(cand) ?: 0
+            } else {
+                0
+            }
+        }
+
         val maxDist = if (normalized.length <= 4) 1 else 2
         val ranked = LinkedHashMap<String, ScoredCandidate>(16)
 
@@ -413,6 +427,8 @@ class DictionaryRepository(
             val freq = exactLookup(candidate)
             if (requireHighConfidenceBanglaOverride) {
                 if (dist != 1 || freq < BANGLA_VERIFIED_WORD_MIN_FREQ || freq <= knownWordFreq) return
+            } else if (requireDominantBanglaOverride) {
+                if (dist != 1 || freq < BANGLA_DOMINANT_OVERRIDE_MIN_FREQ) return
             }
             if (dist == 2 && language == KeyboardLanguage.BENGALI && freq < BANGLA_VERIFIED_WORD_MIN_FREQ) {
                 return
@@ -433,7 +449,8 @@ class DictionaryRepository(
         }
 
         // 1. Direct lookup: catches missing characters & corpus typo aliases
-        primaryAcMap?.get(normalized)?.forEachIndexed { idx, cand ->
+        val directMatches = primaryAcMap?.get(normalized)
+        directMatches?.forEachIndexed { idx, cand ->
             considerCandidate(cand, corpusListRankBonus = (12 - idx).coerceAtLeast(1))
         }
 
@@ -442,8 +459,11 @@ class DictionaryRepository(
             val del = normalized.removeRange(i, i + 1)
             if (del.isEmpty()) continue
 
-            // Direct exact hit (catches extra inserted character) — only when autocorrect DB is active
-            if (exactLookup(del) > 0) {
+            // Direct exact hit (catches extra inserted character) — avoid LRU thrashing & avoid
+            // cross-shard first-char deletions overriding an explicit direct autocorrect mapping.
+            val delId = resolveShardId(del, language, dictStore.hasOtherShard())
+            val allowDeletionExact = i > 0 || delId == primaryDictId || directMatches.isNullOrEmpty()
+            if (allowDeletionExact && cachedExactLookup(del) > 0) {
                 considerCandidate(del, corpusListRankBonus = 15)
             }
 
@@ -459,23 +479,25 @@ class DictionaryRepository(
 
         // 3. Same-shard distance-1 fallback when autocorrect index missed a valid target
         //    (e.g. SymSpell prefixLength truncation on longer words or candidate list caps)
-        val needsSameShardFallback = primaryDictShard != null && if (language == KeyboardLanguage.BENGALI) {
-            ranked.values.none { it.distance == 1 && exactLookup(it.word) >= BANGLA_VERIFIED_WORD_MIN_FREQ }
-        } else {
-            ranked.values.none { it.distance == 1 }
-        }
-        if (needsSameShardFallback && primaryDictShard != null) {
-            val minFreqFilter = if (language == KeyboardLanguage.BENGALI) {
-                BANGLA_VERIFIED_WORD_MIN_FREQ
-            } else {
-                1
+        if (primaryDictShard != null) {
+            val minFreqFilter = when {
+                language != KeyboardLanguage.BENGALI -> 1
+                requireDominantBanglaOverride -> BANGLA_DOMINANT_OVERRIDE_MIN_FREQ
+                else -> BANGLA_VERIFIED_WORD_MIN_FREQ
             }
-            for ((cand, candFreq) in primaryDictShard.exact) {
-                if (candFreq < minFreqFilter) continue
-                if (cand == normalized || cand.length < 2) continue
-                if (kotlin.math.abs(cand.length - normalized.length) > 1) continue
-                if (isEditDistanceOne(normalized, cand)) {
-                    considerCandidate(cand, corpusListRankBonus = 1)
+            val needsSameShardFallback = if (language == KeyboardLanguage.BENGALI) {
+                ranked.values.none { it.distance == 1 && exactLookup(it.word) >= minFreqFilter }
+            } else {
+                ranked.values.none { it.distance == 1 }
+            }
+            if (needsSameShardFallback) {
+                for ((cand, candFreq) in primaryDictShard.exact) {
+                    if (candFreq < minFreqFilter) continue
+                    if (cand == normalized || cand.length < 2) continue
+                    if (kotlin.math.abs(cand.length - normalized.length) > 1) continue
+                    if (isEditDistanceOne(normalized, cand)) {
+                        considerCandidate(cand, corpusListRankBonus = 1)
+                    }
                 }
             }
         }
@@ -604,6 +626,8 @@ class DictionaryRepository(
         private const val MAX_CACHED_DICT_SHARDS = 10
         private const val MAX_CACHED_AUTOCORRECT_SHARDS = 10
         private const val BANGLA_VERIFIED_WORD_MIN_FREQ = 100_000
+        private const val BANGLA_ULTRA_RARE_NOISE_MAX_FREQ = 100_015
+        private const val BANGLA_DOMINANT_OVERRIDE_MIN_FREQ = 120_000
 
         private fun defaultExecutor(): ExecutorService {
             return Executors.newSingleThreadExecutor { runnable ->

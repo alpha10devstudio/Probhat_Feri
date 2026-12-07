@@ -488,4 +488,59 @@ class DictionaryAndSuggestionTest {
         assertEquals("বাংলাদেশ", crossShardRepo.findAutoCorrection("ংলাদেশ", KeyboardLanguage.BENGALI))
         assertEquals(120000, crossShardRepo.wordFrequency("বাংলাদেশ", KeyboardLanguage.BENGALI))
     }
+
+    // 15. Ultra-Rare Wikipedia Corpus Noise (100,000..100,014) Override vs Verified Word (>= 100,015) Protection
+    @Test
+    fun scenario15_banglaUltraRareCorpusNoiseOverrideRespectsVerifiedBoundary() {
+        val repo = DictionaryRepository(
+            openStream = { path ->
+                when (path) {
+                    DictionaryRepository.BANGLA_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["09AC","0995"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    DictionaryRepository.BANGLA_AUTOCORRECT_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["09AC","0995"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/09AC.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "exact":{"বংলাদেশ":100005,"বাংলাদেশ":243634,"বংলদেশ":100004,"বংলাদশ":100003},
+                                "prefix":{"বা":["বাংলাদেশ"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/09AC.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "autocorrect":{"বংলাদেশ":["বাংলাদেশ"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/0995.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "exact":{"করেছ":100020,"করেছে":168448,"করেছন":100008,"করেছেন":110000},
+                                "prefix":{"ক":["করেছ","করেছে"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/0995.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "autocorrect":{"করেছ":["করেছে"],"করেছন":["করেছেন"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    else -> null
+                }
+            },
+            asyncExecutor = null
+        )
+
+        assertTrue(repo.loadBanglaShardBlocking("09AC"))
+        assertTrue(repo.loadBanglaAutocorrectShardBlocking("09AC"))
+        assertTrue(repo.loadBanglaShardBlocking("0995"))
+        assertTrue(repo.loadBanglaAutocorrectShardBlocking("0995"))
+
+        // Ultra-rare corpus typo (100,005 < 100,015) with dominant distance-1 target (>= 120,000) resolves cleanly
+        assertEquals("বাংলাদেশ", repo.findAutoCorrection("বংলাদেশ", KeyboardLanguage.BENGALI))
+        // Non-dominant (< 120,000) target cannot override even an ultra-rare word
+        assertNull(repo.findAutoCorrection("করেছন", KeyboardLanguage.BENGALI))
+        // Verified words (>= 100,015) remain strictly protected even when target is >= 120,000
+        assertNull(repo.findAutoCorrection("করেছ", KeyboardLanguage.BENGALI))
+    }
 }
