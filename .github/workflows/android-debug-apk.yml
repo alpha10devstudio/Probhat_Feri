@@ -59,6 +59,28 @@ jobs:
             echo "Signing secrets unavailable (e.g. fork PR). Building with default debug keystore."
           fi
 
+      - name: Ensure Offline Dictionary Assets
+        run: |
+          DICT_DIR="app/src/main/assets/probhatferi_dict"
+          JSON_COUNT=$(find "$DICT_DIR" -name '*.json' 2>/dev/null | wc -l || echo 0)
+          if [ ! -f "$DICT_DIR/bangla/out/index.json" ] || \
+             [ ! -f "$DICT_DIR/bangla/out/autocorrect/index.json" ] || \
+             [ ! -f "$DICT_DIR/english/out/index.json" ] || \
+             [ ! -f "$DICT_DIR/english/out/autocorrect/index.json" ] || \
+             [ "$JSON_COUNT" -lt 184 ]; then
+            echo "Dictionary shard assets incomplete ($JSON_COUNT/184); restoring from ca431b06bd8f5d6e2ed9e52f00983fffdf56481e..."
+            DICT_REF="ca431b06bd8f5d6e2ed9e52f00983fffdf56481e"
+            if ! (git fetch --depth=1 origin "$DICT_REF" 2>/dev/null && git restore --source=FETCH_HEAD --worktree -- "$DICT_DIR"); then
+              curl -fsSL "https://codeload.github.com/alpha10devstudio/Probhat_Feri/tar.gz/$DICT_REF" | \
+                tar -xz --strip-components=1 -C . "Probhat_Feri-$DICT_REF/$DICT_DIR"
+            fi
+          fi
+          test -f "$DICT_DIR/bangla/out/index.json"
+          test -f "$DICT_DIR/english/out/index.json"
+          FINAL_COUNT=$(find "$DICT_DIR" -name '*.json' | wc -l)
+          echo "Verified dictionary shards: $FINAL_COUNT files"
+          test "$FINAL_COUNT" -ge 184
+
       - name: Ensure Gradle Wrapper and Run Unit Tests
         run: |
           if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
