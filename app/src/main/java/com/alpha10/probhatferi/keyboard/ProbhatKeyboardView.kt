@@ -3073,9 +3073,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val boundsGrace = dp(6)
 
         val hasComboPopup = comboPopupOptions.isNotEmpty()
-        val hasDirectShift = !hasComboPopup &&
-            !directShiftChar.isNullOrEmpty() &&
+        val allowDirectShift = !hasComboPopup &&
             (settings.directShiftLongPressEnabled || alwaysAllowDirectLongPress)
+        val hasDirectShift = allowDirectShift && !directShiftChar.isNullOrEmpty()
         val canLongPress = onLongPressAction != null || hasComboPopup || hasDirectShift
         val holdDelayMs = if (alwaysAllowDirectLongPress) {
             settings.longPressDelayMs.coerceAtLeast(300).toLong()
@@ -3096,7 +3096,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     dismissPreviewBubble()
                     showDeveloperComboPopup(view, comboPopupOptions, colors)
                 }
-                hasDirectShift && directShiftChar != null -> {
+                allowDirectShift && !directShiftChar.isNullOrEmpty() -> {
                     // BUG 01 Fix: resolve secondary character once, display it in Preview Bubble, and commit cleanly without primary fallback
                     val secondaryDisplay = if (previewRole == KeyFontRole.BENGALI) {
                         ProbhatBanglaLayout.displayLabel(directShiftChar)

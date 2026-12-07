@@ -501,7 +501,7 @@ class PersonalizedMemoryStore(initialJson: String? = null) {
             return if (language == KeyboardLanguage.ENGLISH) {
                 word.lowercase(Locale.US)
             } else {
-                word
+                DictionaryRepository.normalizeBanglaForDict(word)
             }
         }
 

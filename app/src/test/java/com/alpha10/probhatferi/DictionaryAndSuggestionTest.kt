@@ -391,4 +391,101 @@ class DictionaryAndSuggestionTest {
         assertTrue(defaults.personalizedSuggestionsEnabled)
         assertTrue(defaults.autoCorrectEnabled)
     }
+
+    // 13. Bangla Corpus-Noise Override (100k..104k verified target) & Same-Shard Fallback
+    @Test
+    fun scenario13_banglaCorpusNoiseOverrideAndSameShardFallbackWorkReliably() {
+        val syntheticRepo = DictionaryRepository(
+            openStream = { path ->
+                when (path) {
+                    DictionaryRepository.BANGLA_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["09AC","0995"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    DictionaryRepository.BANGLA_AUTOCORRECT_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["09AC","0995"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/09AC.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "exact":{"বাংলাদেশ":102500,"বংলাদেশ":42,"বালাদেশ":18,"বই":110000},
+                                "prefix":{"বা":["বাংলাদেশ"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/09AC.json" ->
+                        // Deliberately omits 'বংলাদেশ' -> 'বাংলাদেশ' and only maps 'বলাদেশ' -> 'বালাদেশ'
+                        ByteArrayInputStream(
+                            """{
+                                "autocorrect":{"বলাদেশ":["বালাদেশ"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/0995.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "exact":{"করেছ":100100,"করেছে":150000,"কলম":101000,"কলম্ব":15},
+                                "prefix":{"ক":["করেছ","করেছে","কলম"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/0995.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "autocorrect":{"করেছ":["করেছে"],"কলম":["কলম্ব"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    else -> null
+                }
+            },
+            asyncExecutor = null
+        )
+
+        assertTrue(syntheticRepo.loadBanglaShardBlocking("09AC"))
+        assertTrue(syntheticRepo.loadBanglaAutocorrectShardBlocking("09AC"))
+        assertTrue(syntheticRepo.loadBanglaShardBlocking("0995"))
+        assertTrue(syntheticRepo.loadBanglaAutocorrectShardBlocking("0995"))
+
+        // Verified target >= 100k (even < 105k) overrides corpus-noise typo via same-shard distance-1 fallback
+        assertEquals("বাংলাদেশ", syntheticRepo.findAutoCorrection("বংলাদেশ", KeyboardLanguage.BENGALI))
+        assertEquals("বাংলাদেশ", syntheticRepo.findAutoCorrection("বালাদেশ", KeyboardLanguage.BENGALI))
+
+        // Verified Bangla words (>= 100k) remain strictly protected
+        assertNull(syntheticRepo.findAutoCorrection("বাংলাদেশ", KeyboardLanguage.BENGALI))
+        assertNull(syntheticRepo.findAutoCorrection("করেছ", KeyboardLanguage.BENGALI))
+
+        // Unverified corpus-noise word (< 100k) cannot override at distance 2 or overwrite verified word
+        assertNull(syntheticRepo.findAutoCorrection("কলম", KeyboardLanguage.BENGALI))
+    }
+
+    // 14. Cross-Shard Autocorrect Lookup & Zero-Allocation Edit-Distance-1 Verification
+    @Test
+    fun scenario14_crossShardLookupAndEditDistanceOneMatcher() {
+        assertTrue(DictionaryRepository.isEditDistanceOne("বংলাদেশ", "বাংলাদেশ"))
+        assertTrue(DictionaryRepository.isEditDistanceOne("ধন্যবদ", "ধন্যবাদ"))
+        assertTrue(DictionaryRepository.isEditDistanceOne("teh", "the"))
+        assertTrue(DictionaryRepository.isEditDistanceOne("keybord", "keyboard"))
+        assertTrue(DictionaryRepository.isEditDistanceOne("keyboaard", "keyboard"))
+        assertFalse(DictionaryRepository.isEditDistanceOne("abc", "abc"))
+        assertFalse(DictionaryRepository.isEditDistanceOne("ab", "abcd"))
+
+        val crossShardRepo = DictionaryRepository(
+            openStream = { path ->
+                when (path) {
+                    DictionaryRepository.BANGLA_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["0982","09AC"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    DictionaryRepository.BANGLA_AUTOCORRECT_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["0982","09AC"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/0982.json" ->
+                        ByteArrayInputStream("""{"exact":{"ংংলা":5},"prefix":{}}""".toByteArray(StandardCharsets.UTF_8))
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/09AC.json" ->
+                        ByteArrayInputStream("""{"exact":{"বাংলাদেশ":120000},"prefix":{"বা":["বাংলাদেশ"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/0982.json" ->
+                        ByteArrayInputStream("""{"autocorrect":{"ংলাদেশ":["বাংলাদেশ"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/09AC.json" ->
+                        ByteArrayInputStream("""{"autocorrect":{"বংলাদেশ":["বাংলাদেশ"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    else -> null
+                }
+            },
+            asyncExecutor = null
+        )
+
+        // Missing leading consonant triggers cross-shard autocorrect lookup without preloading 09AC
+        assertEquals("বাংলাদেশ", crossShardRepo.findAutoCorrection("ংলাদেশ", KeyboardLanguage.BENGALI))
+        assertEquals(120000, crossShardRepo.wordFrequency("বাংলাদেশ", KeyboardLanguage.BENGALI))
+    }
 }

@@ -47,6 +47,7 @@ class DictionaryRepository(
     ) {
         private val indexLoaded = AtomicBoolean(false)
         private val indexInFlight = AtomicBoolean(false)
+        private val indexLock = Any()
         @Volatile
         private var availableIds: Set<String> = emptySet()
 
@@ -74,18 +75,21 @@ class DictionaryRepository(
         }
 
         fun loadIndexBlocking(): Set<String> {
-            if (!indexLoaded.get()) {
-                val parsed = runCatching {
-                    openStream("$dirPath/index.json")?.use { stream ->
-                        StreamingDictionaryParser.parseIndexFiles(stream)
+            if (indexLoaded.get()) return availableIds
+            synchronized(indexLock) {
+                if (!indexLoaded.get()) {
+                    val parsed = runCatching {
+                        openStream("$dirPath/index.json")?.use { stream ->
+                            StreamingDictionaryParser.parseIndexFiles(stream)
+                        }
+                    }.getOrNull()
+                    if (parsed != null) {
+                        availableIds = parsed.mapTo(HashSet(parsed.size * 2)) { normalizeShardId(it) }
                     }
-                }.getOrNull()
-                if (parsed != null) {
-                    availableIds = parsed.mapTo(HashSet(parsed.size * 2)) { normalizeShardId(it) }
+                    indexLoaded.set(true)
                 }
-                indexLoaded.set(true)
+                return availableIds
             }
-            return availableIds
         }
 
         fun hasOtherShard(): Boolean = availableIds.contains(OTHER_SHARD_ID)
@@ -220,6 +224,28 @@ class DictionaryRepository(
         if (autoCorrectEnabled) {
             banglaAutocorrectStore.ensureIndexAsync()
             englishAutocorrectStore.ensureIndexAsync()
+        }
+    }
+
+    fun warmUpShardAsync(
+        wordOrPrefix: String,
+        language: KeyboardLanguage,
+        warmAutocorrect: Boolean
+    ) {
+        if (asyncExecutor == null || wordOrPrefix.isEmpty()) return
+        val normalized = when (language) {
+            KeyboardLanguage.BENGALI -> normalizeBanglaForDict(wordOrPrefix)
+            KeyboardLanguage.ENGLISH -> wordOrPrefix.lowercase(Locale.US)
+        }
+        val dictStore = if (language == KeyboardLanguage.BENGALI) banglaDictStore else englishDictStore
+        resolveShardId(normalized, language, dictStore.hasOtherShard())?.let {
+            dictStore.getOrTriggerAsync(it)
+        }
+        if (warmAutocorrect) {
+            val acStore = if (language == KeyboardLanguage.BENGALI) banglaAutocorrectStore else englishAutocorrectStore
+            resolveShardId(normalized, language, allowOtherFallback = true)?.let {
+                acStore.getOrTriggerAsync(it)
+            }
         }
     }
 
@@ -365,7 +391,7 @@ class DictionaryRepository(
             if (candId == primaryDictId) {
                 primaryDictShard?.exact?.get(cand) ?: 0
             } else if (candId != null) {
-                dictStore.getCached(candId)?.exact?.get(cand) ?: 0
+                dictStore.getOrTriggerAsync(candId)?.exact?.get(cand) ?: 0
             } else {
                 0
             }
@@ -386,7 +412,10 @@ class DictionaryRepository(
 
             val freq = exactLookup(candidate)
             if (requireHighConfidenceBanglaOverride) {
-                if (dist != 1 || freq < BANGLA_OVERRIDE_CANDIDATE_MIN_FREQ) return
+                if (dist != 1 || freq < BANGLA_VERIFIED_WORD_MIN_FREQ || freq <= knownWordFreq) return
+            }
+            if (dist == 2 && language == KeyboardLanguage.BENGALI && freq < BANGLA_VERIFIED_WORD_MIN_FREQ) {
+                return
             }
             if (dist == 2 && language == KeyboardLanguage.ENGLISH && freq in 1..499) {
                 return
@@ -425,6 +454,29 @@ class DictionaryRepository(
             }
             mapForDel?.get(del)?.forEachIndexed { idx, cand ->
                 considerCandidate(cand, corpusListRankBonus = (10 - idx).coerceAtLeast(1))
+            }
+        }
+
+        // 3. Same-shard distance-1 fallback when autocorrect index missed a valid target
+        //    (e.g. SymSpell prefixLength truncation on longer words or candidate list caps)
+        val needsSameShardFallback = primaryDictShard != null && if (language == KeyboardLanguage.BENGALI) {
+            ranked.values.none { it.distance == 1 && exactLookup(it.word) >= BANGLA_VERIFIED_WORD_MIN_FREQ }
+        } else {
+            ranked.values.none { it.distance == 1 }
+        }
+        if (needsSameShardFallback && primaryDictShard != null) {
+            val minFreqFilter = if (language == KeyboardLanguage.BENGALI) {
+                BANGLA_VERIFIED_WORD_MIN_FREQ
+            } else {
+                1
+            }
+            for ((cand, candFreq) in primaryDictShard.exact) {
+                if (candFreq < minFreqFilter) continue
+                if (cand == normalized || cand.length < 2) continue
+                if (kotlin.math.abs(cand.length - normalized.length) > 1) continue
+                if (isEditDistanceOne(normalized, cand)) {
+                    considerCandidate(cand, corpusListRankBonus = 1)
+                }
             }
         }
 
@@ -552,7 +604,6 @@ class DictionaryRepository(
         private const val MAX_CACHED_DICT_SHARDS = 10
         private const val MAX_CACHED_AUTOCORRECT_SHARDS = 10
         private const val BANGLA_VERIFIED_WORD_MIN_FREQ = 100_000
-        private const val BANGLA_OVERRIDE_CANDIDATE_MIN_FREQ = 105_000
 
         private fun defaultExecutor(): ExecutorService {
             return Executors.newSingleThreadExecutor { runnable ->
@@ -600,7 +651,12 @@ class DictionaryRepository(
         }
 
         fun normalizeShardId(rawId: String): String {
-            val trimmed = rawId.trim().removeSuffix(".json")
+            val fileOnly = rawId.trim().substringAfterLast('/')
+            val trimmed = if (fileOnly.endsWith(".json", ignoreCase = true)) {
+                fileOnly.dropLast(5)
+            } else {
+                fileOnly
+            }
             return if (trimmed.equals(OTHER_SHARD_ID, ignoreCase = true)) {
                 OTHER_SHARD_ID
             } else {
@@ -701,6 +757,53 @@ class DictionaryRepository(
             } else {
                 candidate
             }
+        }
+
+        /**
+         * Zero-allocation check for Optimal String Alignment edit distance == 1
+         * (1 insertion, 1 deletion, 1 substitution, or 1 adjacent transposition).
+         */
+        fun isEditDistanceOne(a: String, b: String): Boolean {
+            val n = a.length
+            val m = b.length
+            if (kotlin.math.abs(n - m) > 1) return false
+            if (n == m) {
+                var firstDiff = -1
+                var secondDiff = -1
+                for (i in 0 until n) {
+                    if (a[i] != b[i]) {
+                        if (firstDiff == -1) {
+                            firstDiff = i
+                        } else if (secondDiff == -1) {
+                            secondDiff = i
+                        } else {
+                            return false
+                        }
+                    }
+                }
+                if (firstDiff == -1) return false
+                if (secondDiff == -1) return true
+                return secondDiff == firstDiff + 1 &&
+                    a[firstDiff] == b[secondDiff] &&
+                    a[secondDiff] == b[firstDiff]
+            }
+            val shorter = if (n < m) a else b
+            val longer = if (n < m) b else a
+            var i = 0
+            var j = 0
+            var skipped = false
+            while (i < shorter.length && j < longer.length) {
+                if (shorter[i] == longer[j]) {
+                    i++
+                    j++
+                } else if (skipped) {
+                    return false
+                } else {
+                    skipped = true
+                    j++
+                }
+            }
+            return true
         }
 
         /**

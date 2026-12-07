@@ -252,12 +252,19 @@ object WordSuggestionEngine {
             }
         }
 
-        // 2. Full offline sharded dictionary prefix matches
-        if (results.size < limit && dict != null) {
-            for (w in dict.suggestPrefix(normalizedPrefix, language, limit - results.size + 3)) {
-                if (results.size >= limit) break
-                if (PersonalizedMemoryStore.canonicalKey(w, language) != prefixCanonicalKey) {
-                    tryAdd(w)
+        // 2. Full offline sharded dictionary prefix matches (+ warmup active autocorrect shard)
+        if (dict != null) {
+            dict.warmUpShardAsync(
+                wordOrPrefix = normalizedPrefix,
+                language = language,
+                warmAutocorrect = autoCorrectEnabled && allowAutoCorrect
+            )
+            if (results.size < limit) {
+                for (w in dict.suggestPrefix(normalizedPrefix, language, limit - results.size + 3)) {
+                    if (results.size >= limit) break
+                    if (PersonalizedMemoryStore.canonicalKey(w, language) != prefixCanonicalKey) {
+                        tryAdd(w)
+                    }
                 }
             }
         }
