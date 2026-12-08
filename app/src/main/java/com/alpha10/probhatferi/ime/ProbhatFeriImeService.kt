@@ -193,6 +193,12 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         refreshSuggestions()
     }
 
+    override fun onFinishInputView(finishingInput: Boolean) {
+        super.onFinishInputView(finishingInput)
+        stopVoiceSession(clearStatus = true)
+        binding?.probhatKeyboardView?.resetToMainPanel(forceRender = false)
+    }
+
     override fun onFinishInput() {
         super.onFinishInput()
         inputHelper.resetSessionState()

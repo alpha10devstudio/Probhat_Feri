@@ -1481,8 +1481,6 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         setOnClickListener {
                             performKeyFeedback(this)
                             listener?.onPasteClipboardItem(entry)
-                            displayMode = DisplayPanelMode.NORMAL
-                            render()
                         }
                     }
                     val tv = TextView(context).apply {
