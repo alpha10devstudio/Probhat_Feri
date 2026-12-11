@@ -225,6 +225,25 @@
                     android:textSize="14sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSmartEnterBehavior"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:tag="smart enter behavior action icon enter key স্মার্ট এন্টার"
+                    android:text="@string/setting_smart_enter"
+                    android:textColor="@color/app_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvSmartEnterBehaviorSub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:layout_marginBottom="4dp"
+                    android:text="@string/setting_smart_enter_sub"
+                    android:textColor="@color/app_text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchDirectShiftLongPress"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"

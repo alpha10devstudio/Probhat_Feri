@@ -27,8 +27,11 @@ class InputConnectionHelper {
         val isEmailOrUrl: Boolean = false,
         val noPersonalizedLearning: Boolean = false,
         val isOtpPinOrCard: Boolean = false,
+        val isMultiLine: Boolean = false,
         val imeAction: Int = EditorInfo.IME_ACTION_NONE,
-        val hasEnterAction: Boolean = false
+        val customActionId: Int = 0,
+        val hasEnterAction: Boolean = false,
+        val smartEnter: SmartEnterResolution = SmartEnterResolution()
     ) {
         val isSensitive: Boolean
             get() = isPassword || isNumberOrPhone || isEmailOrUrl || noPersonalizedLearning || isOtpPinOrCard
@@ -38,6 +41,10 @@ class InputConnectionHelper {
 
         val allowAutoCorrect: Boolean
             get() = !isSensitive
+
+        fun resolveSmartEnter(smartEnterEnabled: Boolean): SmartEnterResolution {
+            return if (smartEnterEnabled) smartEnter else SmartEnterResolution()
+        }
     }
 
     private val openPairs = mapOf(
@@ -103,11 +110,14 @@ class InputConnectionHelper {
                 variation == InputType.TYPE_TEXT_VARIATION_URI
             )
 
+        val isMultiLine = klass == InputType.TYPE_CLASS_TEXT &&
+            (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+
         val action = info.imeOptions and EditorInfo.IME_MASK_ACTION
-        val noEnterAction = (info.imeOptions and EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0
-        val hasEnterAction = !noEnterAction &&
-            action != EditorInfo.IME_ACTION_NONE &&
-            action != EditorInfo.IME_ACTION_UNSPECIFIED
+        val smartEnter = SmartEnterResolver.resolve(
+            SmartEnterResolver.fromEditorInfo(info),
+            smartEnterEnabled = true
+        )
 
         // EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING (0x01000000, API 26+)
         val noPersonalizedLearning = (info.imeOptions and IME_FLAG_NO_PERSONALIZED_LEARNING_COMPAT) != 0 ||
@@ -128,8 +138,46 @@ class InputConnectionHelper {
             isEmailOrUrl = isEmailOrUrl,
             noPersonalizedLearning = noPersonalizedLearning,
             isOtpPinOrCard = isOtpPinOrCard,
+            isMultiLine = isMultiLine,
             imeAction = action,
-            hasEnterAction = hasEnterAction
+            customActionId = info.actionId,
+            hasEnterAction = smartEnter.executesEditorAction,
+            smartEnter = smartEnter
+        )
+    }
+
+    fun inspectSnapshot(snapshot: EditorInputSnapshot?): EditorProfile {
+        if (snapshot == null) return EditorProfile()
+        val inputType = snapshot.inputType
+        val klass = inputType and InputType.TYPE_MASK_CLASS
+        val variation = inputType and InputType.TYPE_MASK_VARIATION
+        val isPassword = when (klass) {
+            InputType.TYPE_CLASS_TEXT -> variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD
+            InputType.TYPE_CLASS_NUMBER -> variation == InputType.TYPE_NUMBER_VARIATION_PASSWORD
+            else -> false
+        }
+        val isNumberOrPhone = klass == InputType.TYPE_CLASS_NUMBER ||
+            klass == InputType.TYPE_CLASS_PHONE
+        val isEmailOrUrl = klass == InputType.TYPE_CLASS_TEXT && (
+            variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                variation == InputType.TYPE_TEXT_VARIATION_URI
+            )
+        val isMultiLine = klass == InputType.TYPE_CLASS_TEXT &&
+            (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        val action = snapshot.imeOptions and EditorInfo.IME_MASK_ACTION
+        val smartEnter = SmartEnterResolver.resolve(snapshot, smartEnterEnabled = true)
+        return EditorProfile(
+            isPassword = isPassword,
+            isNumberOrPhone = isNumberOrPhone,
+            isEmailOrUrl = isEmailOrUrl,
+            isMultiLine = isMultiLine,
+            imeAction = action,
+            customActionId = snapshot.actionId,
+            hasEnterAction = smartEnter.executesEditorAction,
+            smartEnter = smartEnter
         )
     }
 
@@ -598,12 +646,18 @@ class InputConnectionHelper {
         }.getOrDefault(false)
     }
 
-    fun sendEnterOrAction(ic: InputConnection?, profile: EditorProfile): Boolean {
+    fun sendEnterOrAction(
+        ic: InputConnection?,
+        profile: EditorProfile,
+        smartEnterEnabled: Boolean = true
+    ): Boolean {
         if (ic == null) return false
         suppressSmartSpaceAfterBackspace = false
+        val resolution = profile.resolveSmartEnter(smartEnterEnabled)
         return runCatching {
-            if (profile.hasEnterAction) {
-                ic.performEditorAction(profile.imeAction)
+            val actionId = resolution.editorActionId
+            if (actionId != null) {
+                ic.performEditorAction(actionId)
             } else {
                 ic.commitText("\n", 1)
             }

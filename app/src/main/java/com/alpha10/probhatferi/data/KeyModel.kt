@@ -124,3 +124,15 @@ enum class KeyFontWeightOption(val weight: Int, val label: String) {
     SEMI_BOLD(600, "SemiBold"),
     BOLD(700, "Bold")
 }
+
+enum class SmartEnterAction(val contentDescription: String) {
+    DEFAULT_ENTER("Enter / New Line"),
+    SEARCH("Search"),
+    GO("Go"),
+    SEND("Send"),
+    DONE("Done"),
+    NEXT("Next"),
+    PREVIOUS("Previous"),
+    CUSTOM_COMPLETE("Complete")
+}
+

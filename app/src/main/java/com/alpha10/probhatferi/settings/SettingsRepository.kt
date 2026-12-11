@@ -50,6 +50,7 @@ class SettingsRepository(private val context: Context) {
         val SMART_PUNCTUATION_ENABLED = booleanPreferencesKey("smart_punctuation_enabled")
         val SMART_SPACE_ENABLED = booleanPreferencesKey("smart_space_enabled")
         val SMART_SPACE_CLEAR_ENABLED = booleanPreferencesKey("smart_space_clear_enabled")
+        val SMART_ENTER_ENABLED = booleanPreferencesKey("smart_enter_enabled")
         val PERSONALIZED_SUGGESTIONS_ENABLED = booleanPreferencesKey("personalized_suggestions_enabled")
         val AUTO_CORRECT_ENABLED = booleanPreferencesKey("auto_correct_enabled")
 
@@ -147,6 +148,7 @@ class SettingsRepository(private val context: Context) {
                 smartPunctuationEnabled = prefs[Keys.SMART_PUNCTUATION_ENABLED] ?: true,
                 smartSpaceEnabled = prefs[Keys.SMART_SPACE_ENABLED] ?: true,
                 smartSpaceClearEnabled = prefs[Keys.SMART_SPACE_CLEAR_ENABLED] ?: true,
+                smartEnterEnabled = prefs[Keys.SMART_ENTER_ENABLED] ?: true,
                 personalizedSuggestionsEnabled = prefs[Keys.PERSONALIZED_SUGGESTIONS_ENABLED] ?: true,
                 autoCorrectEnabled = prefs[Keys.AUTO_CORRECT_ENABLED] ?: true,
 
@@ -329,6 +331,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSmartSpaceClearEnabled(enabled: Boolean) {
         context.probhatSettingsDataStore.edit { it[Keys.SMART_SPACE_CLEAR_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartEnterEnabled(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SMART_ENTER_ENABLED] = enabled }
     }
 
     suspend fun setPersonalizedSuggestionsEnabled(enabled: Boolean) {
@@ -831,6 +837,7 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.SMART_PUNCTUATION_ENABLED)
             prefs.remove(Keys.SMART_SPACE_ENABLED)
             prefs.remove(Keys.SMART_SPACE_CLEAR_ENABLED)
+            prefs.remove(Keys.SMART_ENTER_ENABLED)
             prefs.remove(Keys.PERSONALIZED_SUGGESTIONS_ENABLED)
             prefs.remove(Keys.AUTO_CORRECT_ENABLED)
             prefs.remove(Keys.AVAILABLE_LANGUAGE_ORDER)

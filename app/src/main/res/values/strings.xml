@@ -119,6 +119,8 @@
     <string name="setting_smart_space_sub">বিরাম চিহ্নের পরের শব্দের প্রথম অক্ষর লিখলে স্বয়ংক্রিয় একটি স্পেস বসবে</string>
     <string name="setting_smart_space_clear">Smart Space Clear</string>
     <string name="setting_smart_space_clear_sub">শব্দের মাঝে একাধিক স্পেস থাকলে একটি স্পেস রেখে বাকিগুলো সরাবে</string>
+    <string name="setting_smart_enter">Smart Enter Behavior</string>
+    <string name="setting_smart_enter_sub">Automatically detects the current input field and displays the appropriate Enter key icon and action.</string>
 
     <string name="setting_voice_enabled">Voice Typing Enabled</string>
     <string name="setting_voice_continuous_note">Continuous Listening: Mic বন্ধ না করা পর্যন্ত চালু থাকবে</string>

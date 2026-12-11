@@ -26,6 +26,7 @@ import com.alpha10.probhatferi.data.ExtraSymbolItem
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
+import com.alpha10.probhatferi.data.SmartEnterAction
 import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.KeyboardRootBinding
@@ -123,7 +124,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 val autoDeleteChanged = currentSettings.clipboardAutoDeleteHours != settings.clipboardAutoDeleteHours
                 currentSettings = settings
                 dictionaryRepository.preloadBaseAsync(settings.autoCorrectEnabled)
-                binding?.probhatKeyboardView?.updateSettings(settings, isSystemDarkMode())
+                binding?.probhatKeyboardView?.let { kbView ->
+                    kbView.updateSettings(settings, isSystemDarkMode())
+                    kbView.setSmartEnterAction(effectiveSmartEnterAction())
+                }
                 if (voiceDisabledNow && isVoiceSessionActive) {
                     stopVoiceSession(clearStatus = true)
                 }
@@ -157,6 +161,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         rootBinding.probhatKeyboardView.updateSettings(currentSettings, isSystemDarkMode())
         rootBinding.probhatKeyboardView.setClipboardEntries(latestClipboardItems)
         rootBinding.probhatKeyboardView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
+        rootBinding.probhatKeyboardView.setSmartEnterAction(effectiveSmartEnterAction())
         refreshSuggestions()
         return rootBinding.root
     }
@@ -170,6 +175,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
         lastSuggestionFingerprint = null
         editorProfile = inputHelper.inspectEditor(attribute)
+        binding?.probhatKeyboardView?.setSmartEnterAction(effectiveSmartEnterAction())
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -184,6 +190,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
         kbView.updateSettings(currentSettings, isSystemDarkMode())
         kbView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
+        kbView.setSmartEnterAction(effectiveSmartEnterAction())
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
             kbView.setLanguage(KeyboardLanguage.ENGLISH)
         }
@@ -382,12 +389,21 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onEnter() {
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+        val resolution = editorProfile.resolveSmartEnter(currentSettings.smartEnterEnabled)
         handleWordBoundaryBeforeCommit(
             language = lang,
-            boundaryText = if (editorProfile.hasEnterAction) "" else "\n"
+            boundaryText = if (resolution.executesEditorAction) "" else "\n"
         )
-        inputHelper.sendEnterOrAction(currentInputConnection, editorProfile)
+        inputHelper.sendEnterOrAction(
+            ic = currentInputConnection,
+            profile = editorProfile,
+            smartEnterEnabled = currentSettings.smartEnterEnabled
+        )
         refreshSuggestions()
+    }
+
+    private fun effectiveSmartEnterAction(): SmartEnterAction {
+        return editorProfile.resolveSmartEnter(currentSettings.smartEnterEnabled).action
     }
 
     override fun onShiftSelectionCaseRequested(): Boolean {

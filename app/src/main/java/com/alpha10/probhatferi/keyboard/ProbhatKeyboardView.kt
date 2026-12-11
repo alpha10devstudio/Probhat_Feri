@@ -48,6 +48,7 @@ import com.alpha10.probhatferi.data.KeyboardThemeMode
 import com.alpha10.probhatferi.data.LongPressOption
 import com.alpha10.probhatferi.data.ResolvedThemePalette
 import com.alpha10.probhatferi.data.ShiftState
+import com.alpha10.probhatferi.data.SmartEnterAction
 import com.alpha10.probhatferi.data.SymbolCategory
 import com.alpha10.probhatferi.data.ThemeImageStorage
 import com.alpha10.probhatferi.data.ThemePaletteResolver
@@ -105,6 +106,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var isEditingSelectActive: Boolean = false
     private var isSystemDark: Boolean = true
     private var isSensitiveField: Boolean = false
+    private var smartEnterAction: SmartEnterAction = SmartEnterAction.DEFAULT_ENTER
+    private var displayedSmartEnterAction: SmartEnterAction = SmartEnterAction.DEFAULT_ENTER
+    private var enterKeyContainer: View? = null
+    private var enterKeyIconView: ImageView? = null
     private val localPreferredVariants = HashMap<String, String>()
     private var symbolLoadGeneration: Int = 0
     private var emojiLoadGeneration: Int = 0
@@ -288,6 +293,46 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     private fun isClipboardHiddenInPassword(): Boolean {
         return isSensitiveField && !settings.clipboardInPasswordFieldsEnabled
+    }
+
+    fun setSmartEnterAction(action: SmartEnterAction) {
+        smartEnterAction = action
+        val effective = resolveEffectiveSmartEnterAction()
+        val iconView = enterKeyIconView ?: run {
+            displayedSmartEnterAction = effective
+            return
+        }
+        val container = enterKeyContainer
+        val targetIconRes = iconResForSmartEnter(effective)
+        val targetDesc = effective.contentDescription
+        container?.contentDescription = targetDesc
+        if (displayedSmartEnterAction == effective) {
+            iconView.setImageResource(targetIconRes)
+            iconView.setColorFilter(resolveColors().enterIcon)
+            return
+        }
+        displayedSmartEnterAction = effective
+        iconView.animate().cancel()
+        iconView.animate()
+            .alpha(0.3f)
+            .scaleX(0.85f)
+            .scaleY(0.85f)
+            .setDuration(55L)
+            .withEndAction {
+                if (enterKeyIconView !== iconView) return@withEndAction
+                val latestEffective = resolveEffectiveSmartEnterAction()
+                iconView.setImageResource(iconResForSmartEnter(latestEffective))
+                iconView.setColorFilter(resolveColors().enterIcon)
+                container?.contentDescription = latestEffective.contentDescription
+                displayedSmartEnterAction = latestEffective
+                iconView.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(85L)
+                    .start()
+            }
+            .start()
     }
 
     fun setSuggestions(newSuggestions: List<String>) {
@@ -939,6 +984,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         if (displayMode != DisplayPanelMode.CLIPBOARD) {
             pendingConfirmation = null
         }
+        enterKeyIconView?.animate()?.cancel()
+        enterKeyContainer = null
+        enterKeyIconView = null
         displayAreaContainer.removeAllViews()
 
         when (displayMode) {
@@ -2516,15 +2564,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f).apply { marginEnd = spacingPx }
         )
         bottomBar.addView(
-            buildIconKey(
-                iconRes = R.drawable.ic_enter,
-                iconTint = colors.enterIcon,
-                bgColor = colors.enterBg,
-                colors = colors,
-                contentDescription = "Enter",
-                isEnterSound = true,
-                onTap = { listener?.onEnter() }
-            ),
+            buildEnterKey(colors),
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.5f)
         )
         root.addView(bottomBar, weightedRowParams(0))
@@ -2586,6 +2626,41 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             repeatOnHold = true,
             isDeleteSound = true,
             onTap = { listener?.onBackspace() }
+        )
+    }
+
+    private fun resolveEffectiveSmartEnterAction(): SmartEnterAction {
+        return if (settings.smartEnterEnabled) smartEnterAction else SmartEnterAction.DEFAULT_ENTER
+    }
+
+    private fun iconResForSmartEnter(action: SmartEnterAction): Int {
+        return when (action) {
+            SmartEnterAction.DEFAULT_ENTER -> R.drawable.ic_enter
+            SmartEnterAction.SEARCH -> R.drawable.ic_smart_enter_search
+            SmartEnterAction.GO -> R.drawable.ic_smart_enter_go
+            SmartEnterAction.SEND -> R.drawable.ic_smart_enter_send
+            SmartEnterAction.DONE -> R.drawable.ic_smart_enter_done
+            SmartEnterAction.NEXT -> R.drawable.ic_smart_enter_next
+            SmartEnterAction.PREVIOUS -> R.drawable.ic_smart_enter_previous
+            SmartEnterAction.CUSTOM_COMPLETE -> R.drawable.ic_smart_enter_custom_complete
+        }
+    }
+
+    private fun buildEnterKey(colors: ResolvedThemePalette): View {
+        val effective = resolveEffectiveSmartEnterAction()
+        displayedSmartEnterAction = effective
+        return buildIconKey(
+            iconRes = iconResForSmartEnter(effective),
+            iconTint = colors.enterIcon,
+            bgColor = colors.enterBg,
+            colors = colors,
+            contentDescription = effective.contentDescription,
+            isEnterSound = true,
+            onIconCreated = { container, icon ->
+                enterKeyContainer = container
+                enterKeyIconView = icon
+            },
+            onTap = { listener?.onEnter() }
         )
     }
 
@@ -2715,15 +2790,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
 
         bottomRow.addView(
-            buildIconKey(
-                iconRes = R.drawable.ic_enter,
-                iconTint = colors.enterIcon,
-                bgColor = colors.enterBg,
-                colors = colors,
-                contentDescription = "Enter",
-                isEnterSound = true,
-                onTap = { listener?.onEnter() }
-            ),
+            buildEnterKey(colors),
             LayoutParams(0, LayoutParams.MATCH_PARENT, enterWeight)
         )
 
@@ -2921,6 +2988,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         repeatOnHold: Boolean = false,
         isDeleteSound: Boolean = false,
         isEnterSound: Boolean = false,
+        onIconCreated: ((View, ImageView) -> Unit)? = null,
         onLongPressAction: (() -> Unit)? = null,
         onTap: () -> Unit
     ): View {
@@ -2934,6 +3002,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             setColorFilter(iconTint)
         }
         container.addView(icon, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+        onIconCreated?.invoke(container, icon)
 
         attachKeyTouchHandler(
             view = container,

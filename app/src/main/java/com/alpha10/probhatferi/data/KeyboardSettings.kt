@@ -17,6 +17,7 @@ data class KeyboardSettings(
     val smartPunctuationEnabled: Boolean = true,
     val smartSpaceEnabled: Boolean = true,
     val smartSpaceClearEnabled: Boolean = true,
+    val smartEnterEnabled: Boolean = true,
     val personalizedSuggestionsEnabled: Boolean = true,
     val autoCorrectEnabled: Boolean = true,
 

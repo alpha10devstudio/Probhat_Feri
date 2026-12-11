@@ -467,6 +467,9 @@ class MainActivity : AppCompatActivity() {
         t.switchSmartSpaceClear.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setSmartSpaceClearEnabled(checked) }
         }
+        t.switchSmartEnterBehavior.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setSmartEnterEnabled(checked) }
+        }
         t.switchPreviewBubble.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setPreviewBubbleEnabled(checked) }
         }
@@ -599,6 +602,7 @@ class MainActivity : AppCompatActivity() {
             t.switchSmartPunctuation,
             t.switchSmartSpace,
             t.switchSmartSpaceClear,
+            t.switchSmartEnterBehavior,
             t.switchDirectShiftLongPress,
             t.switchDevCombos,
             t.switchSpaceSwipeLang,
@@ -625,6 +629,7 @@ class MainActivity : AppCompatActivity() {
                 view.visibility = if (searchable.contains(q)) View.VISIBLE else View.GONE
             }
         }
+        t.tvSmartEnterBehaviorSub.visibility = t.switchSmartEnterBehavior.visibility
     }
 
     // ========== PAGE 3: APPEARANCE LISTENERS ==========
@@ -1612,6 +1617,7 @@ class MainActivity : AppCompatActivity() {
                     t.switchSmartPunctuation.isChecked = s.smartPunctuationEnabled
                     t.switchSmartSpace.isChecked = s.smartSpaceEnabled
                     t.switchSmartSpaceClear.isChecked = s.smartSpaceClearEnabled
+                    t.switchSmartEnterBehavior.isChecked = s.smartEnterEnabled
                     t.switchPreviewBubble.isChecked = s.previewBubbleEnabled
                     val durSnapped = ((s.previewBubbleDurationMs / 10f).roundToInt() * 10).coerceIn(50, 800)
                     t.sliderPreviewDuration.value = durSnapped.toFloat()
