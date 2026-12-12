@@ -25,7 +25,7 @@
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="56dp"
                 android:layout_height="56dp"
-                app:cardBackgroundColor="#010A47"
+                app:cardBackgroundColor="#0016EB"
                 app:cardCornerRadius="14dp"
                 app:cardElevation="0dp"
                 app:strokeColor="@color/app_card_stroke"
@@ -36,8 +36,8 @@
                     android:layout_height="match_parent"
                     android:adjustViewBounds="true"
                     android:contentDescription="@string/app_name"
-                    android:scaleType="fitCenter"
-                    android:src="@drawable/ic_launcher_pf" />
+                    android:scaleType="centerCrop"
+                    android:src="@drawable/probhatferi_home_logo" />
             </com.google.android.material.card.MaterialCardView>
 
             <LinearLayout
