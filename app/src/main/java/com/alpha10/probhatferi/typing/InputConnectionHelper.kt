@@ -221,11 +221,14 @@ class InputConnectionHelper {
     ): Boolean {
         if (ic == null || text.isEmpty()) return false
         val allowSmart = !profile.isSensitive
+        if (!allowSmart) {
+            return commitText(ic, text)
+        }
         return runCatching {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
                 suppressSmartSpaceAfterBackspace = false
-                val normalized = if (allowSmart && settings.smartSpaceClearEnabled) {
+                val normalized = if (settings.smartSpaceClearEnabled) {
                     cleanInterWordSpaces(text)
                 } else {
                     text
@@ -233,7 +236,7 @@ class InputConnectionHelper {
                 return@runCatching ic.commitText(normalized, 1)
             }
 
-            val before = ic.getTextBeforeCursor(64, 0)
+            val before = ic.getTextBeforeCursor(24, 0)
 
             // 1. Smart Punctuation: strip trailing space before punctuation
             if (allowSmart && settings.smartPunctuationEnabled && text in PUNCTUATION_ATTACH_SET) {
@@ -331,7 +334,7 @@ class InputConnectionHelper {
                 return@runCatching ic.commitText(text, 1)
             }
 
-            val before = ic.getTextBeforeCursor(64, 0)
+            val before = ic.getTextBeforeCursor(24, 0)
             val extraSpacesToDelete = if (allowSmart && settings.smartSpaceClearEnabled) {
                 computeSmartSpaceClearBeforeCursor(before, text)
             } else {

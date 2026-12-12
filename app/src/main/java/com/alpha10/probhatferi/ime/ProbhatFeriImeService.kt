@@ -44,6 +44,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 
 class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener {
 
@@ -93,6 +95,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     private var hasCommittedUtterance = false
     private var consecutiveServiceErrors = 0
     private var pendingVoiceRestartRunnable: Runnable? = null
+    private val suggestionExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "ProbhatSuggestWorker").apply {
+            isDaemon = true
+            priority = Thread.NORM_PRIORITY - 1
+        }
+    }
+    private val suggestionGeneration = AtomicInteger(0)
+    private var pendingSuggestionRunnable: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -102,7 +112,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         dictionaryRepository = DictionaryRepository.fromAndroidContext(applicationContext) {
             voiceHandler.post {
                 lastSuggestionFingerprint = null
-                refreshSuggestions()
+                scheduleRefreshSuggestions()
             }
         }
         WordSuggestionEngine.attachRepositories(dictionaryRepository, personalizedRepository.store)
@@ -135,14 +145,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                     clipboardRepository.pruneExpiredNow(settings.clipboardAutoDeleteHours)
                 }
                 lastSuggestionFingerprint = null
-                refreshSuggestions()
+                scheduleRefreshSuggestions()
             }
         }
 
         serviceScope.launch {
             personalizedRepository.entriesFlow.collectLatest {
                 lastSuggestionFingerprint = null
-                refreshSuggestions()
+                scheduleRefreshSuggestions()
             }
         }
 
@@ -162,7 +172,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         rootBinding.probhatKeyboardView.setClipboardEntries(latestClipboardItems)
         rootBinding.probhatKeyboardView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
         rootBinding.probhatKeyboardView.setSmartEnterAction(effectiveSmartEnterAction())
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
         return rootBinding.root
     }
 
@@ -197,7 +207,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         serviceScope.launch {
             clipboardRepository.pruneExpiredNow(currentSettings.clipboardAutoDeleteHours)
         }
-        refreshSuggestions()
+        refreshSuggestionsIfImmediate()
     }
 
     override fun onFinishInputView(finishingInput: Boolean) {
@@ -208,6 +218,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onFinishInput() {
         super.onFinishInput()
+        cancelPendingSuggestionRefresh()
         inputHelper.resetSessionState()
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
@@ -239,7 +250,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             candidatesEnd
         )
         inputHelper.notifyExternalSelectionChanged(newSelStart, newSelEnd)
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
@@ -252,7 +263,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         ) {
             val delta = if (keyCode == KeyEvent.KEYCODE_VOLUME_UP) 1 else -1
             inputHelper.moveCursorByCharacter(currentInputConnection, delta)
-            refreshSuggestions()
+            scheduleRefreshSuggestions()
             return true
         }
 
@@ -272,7 +283,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             suppressedAutoCorrectWord = null
             lastSuggestionFingerprint = null
             kb?.setLanguage(next)
-            refreshSuggestions()
+            scheduleRefreshSuggestions()
             return true
         }
 
@@ -281,13 +292,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             if (lang == KeyboardLanguage.BENGALI) {
                 if (keyCode == KeyEvent.KEYCODE_DEL) {
                     inputHelper.backspace(currentInputConnection, KeyboardLanguage.BENGALI, currentSettings)
-                    refreshSuggestions()
+                    scheduleRefreshSuggestions()
                     return true
                 }
                 val mapped = mapPhysicalKeyToBangla(keyCode, event.isShiftPressed)
                 if (mapped != null) {
                     inputHelper.commitBengaliText(currentInputConnection, mapped, currentSettings, editorProfile)
-                    refreshSuggestions()
+                    scheduleRefreshSuggestions()
                     return true
                 }
             }
@@ -308,10 +319,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onDestroy() {
+        cancelPendingSuggestionRefresh()
+        runCatching { suggestionExecutor.shutdownNow() }
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         stopVoiceSession(clearStatus = false)
         destroySpeechRecognizer()
         binding?.probhatKeyboardView?.dismissPopups()
+        binding = null
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -334,7 +348,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         } else {
             inputHelper.commitSmartPunctuation(currentInputConnection, text, currentSettings, editorProfile)
         }
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onCommitSymbol(symbol: String) {
@@ -360,7 +374,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 )
             }
         }
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onCommitPair(open: String, close: String) {
@@ -372,19 +386,19 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             close = close,
             isSensitiveField = editorProfile.isSensitive
         )
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onBackspace() {
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: KeyboardLanguage.BENGALI
         val pendingUndo = lastAutoCorrection
         if (pendingUndo != null && tryRevertAutoCorrectionOnBackspace(pendingUndo)) {
-            refreshSuggestions()
+            scheduleRefreshSuggestions()
             return
         }
         lastAutoCorrection = null
         inputHelper.backspace(currentInputConnection, lang, currentSettings)
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onEnter() {
@@ -399,7 +413,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             profile = editorProfile,
             smartEnterEnabled = currentSettings.smartEnterEnabled
         )
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     private fun effectiveSmartEnterAction(): SmartEnterAction {
@@ -410,7 +424,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         if (!currentSettings.englishSelectionCaseConversionEnabled) return false
         val handled = inputHelper.cycleEnglishSelectionCase(currentInputConnection, editorProfile)
         if (handled) {
-            refreshSuggestions()
+            scheduleRefreshSuggestions()
         }
         return handled
     }
@@ -419,7 +433,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
         lastSuggestionFingerprint = null
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onThemeToggleRequested(newMode: KeyboardThemeMode) {
@@ -470,7 +484,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 language = lang
             )
         }
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onExtraSymbolSelected(item: ExtraSymbolItem) {
@@ -480,7 +494,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 settingsRepository.recordRecentSymbol(item, currentSettings.recentSymbolsLimit)
             }
         }
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onEmojiSelected(emoji: String, baseEmoji: String?) {
@@ -490,7 +504,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 settingsRepository.recordRecentEmoji(emoji, baseEmoji)
             }
         }
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onEditingAction(action: EditingAction, selectMode: Boolean) {
@@ -507,7 +521,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         if ((action == EditingAction.COPY || action == EditingAction.CUT) && !editorProfile.isPassword) {
             captureClipboardChange()
         }
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onPasteClipboardItem(entry: ClipboardEntry) {
@@ -517,7 +531,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         } else {
             inputHelper.commitPastedText(currentInputConnection, entry.text, currentSettings, editorProfile)
         }
-        refreshSuggestions()
+        scheduleRefreshSuggestions()
     }
 
     override fun onTogglePinClipboardItem(entry: ClipboardEntry) {
@@ -613,42 +627,75 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         return false
     }
 
-    private fun refreshSuggestions() {
+    private fun cancelPendingSuggestionRefresh() {
+        pendingSuggestionRunnable?.let { voiceHandler.removeCallbacks(it) }
+        pendingSuggestionRunnable = null
+        suggestionGeneration.incrementAndGet()
+    }
+
+    private fun scheduleRefreshSuggestions() {
+        if (pendingSuggestionRunnable != null) return
+        val runnable = Runnable {
+            pendingSuggestionRunnable = null
+            refreshSuggestionsIfImmediate()
+        }
+        pendingSuggestionRunnable = runnable
+        voiceHandler.post(runnable)
+    }
+
+    private fun refreshSuggestionsIfImmediate() {
         val kbView = binding?.probhatKeyboardView ?: return
         val isSensitive = editorProfile.isPassword || editorProfile.isOtpPinOrCard
         if (isSensitive) {
+            suggestionGeneration.incrementAndGet()
             lastSuggestionFingerprint = null
             kbView.setSuggestions(emptyList())
             return
         }
         val lang = kbView.getLanguage()
-        val before = runCatching { currentInputConnection?.getTextBeforeCursor(64, 0) }
+        val before = runCatching { currentInputConnection?.getTextBeforeCursor(40, 0) }
             .getOrNull()
             ?.toString()
             .orEmpty()
+        val personalizedEnabled = currentSettings.personalizedSuggestionsEnabled
+        val autoCorrectEnabled = currentSettings.autoCorrectEnabled
+        val allowPersonalized = editorProfile.allowPersonalizedLearning
+        val allowAutoCorrect = editorProfile.allowAutoCorrect
         val fingerprint = SuggestionFingerprint(
             language = lang,
             beforeText = before,
-            personalizedEnabled = currentSettings.personalizedSuggestionsEnabled,
-            autoCorrectEnabled = currentSettings.autoCorrectEnabled,
-            allowPersonalized = editorProfile.allowPersonalizedLearning,
-            allowAutoCorrect = editorProfile.allowAutoCorrect,
+            personalizedEnabled = personalizedEnabled,
+            autoCorrectEnabled = autoCorrectEnabled,
+            allowPersonalized = allowPersonalized,
+            allowAutoCorrect = allowAutoCorrect,
             isSensitive = false
         )
         if (fingerprint == lastSuggestionFingerprint) {
             return
         }
         lastSuggestionFingerprint = fingerprint
-        val items = WordSuggestionEngine.suggestContextual(
-            textBeforeCursor = before,
-            language = lang,
-            limit = 3,
-            personalizedEnabled = currentSettings.personalizedSuggestionsEnabled,
-            autoCorrectEnabled = currentSettings.autoCorrectEnabled,
-            allowPersonalized = editorProfile.allowPersonalizedLearning,
-            allowAutoCorrect = editorProfile.allowAutoCorrect
-        )
-        kbView.setSuggestions(items)
+        val gen = suggestionGeneration.incrementAndGet()
+        if (suggestionExecutor.isShutdown) return
+        runCatching {
+            suggestionExecutor.execute {
+                if (suggestionGeneration.get() != gen) return@execute
+                val items = WordSuggestionEngine.suggestContextual(
+                    textBeforeCursor = before,
+                    language = lang,
+                    limit = 3,
+                    personalizedEnabled = personalizedEnabled,
+                    autoCorrectEnabled = autoCorrectEnabled,
+                    allowPersonalized = allowPersonalized,
+                    allowAutoCorrect = allowAutoCorrect
+                )
+                if (suggestionGeneration.get() != gen) return@execute
+                voiceHandler.post {
+                    if (suggestionGeneration.get() == gen && binding?.probhatKeyboardView === kbView) {
+                        kbView.setSuggestions(items)
+                    }
+                }
+            }
+        }
     }
 
     private fun captureClipboardChange() {
@@ -815,7 +862,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                             editorProfile
                         )
                         hasPartialComposing = false
-                        refreshSuggestions()
+                        scheduleRefreshSuggestions()
                     } else if (hasPartialComposing) {
                         currentInputConnection?.finishComposingText()
                         hasPartialComposing = false

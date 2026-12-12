@@ -329,6 +329,7 @@ class DictionaryRepository(
         word: String,
         language: KeyboardLanguage,
         limit: Int = 3,
+        allowSlowFallback: Boolean = true,
         isUserKnownWord: (String) -> Boolean = { false }
     ): List<String> {
         if (limit <= 0 || !isEligibleForAutoCorrect(word, language)) return emptyList()
@@ -479,7 +480,7 @@ class DictionaryRepository(
 
         // 3. Same-shard distance-1 fallback when autocorrect index missed a valid target
         //    (e.g. SymSpell prefixLength truncation on longer words or candidate list caps)
-        if (primaryDictShard != null) {
+        if (allowSlowFallback && primaryDictShard != null) {
             val minFreqFilter = when {
                 language != KeyboardLanguage.BENGALI -> 1
                 requireDominantBanglaOverride -> BANGLA_DOMINANT_OVERRIDE_MIN_FREQ

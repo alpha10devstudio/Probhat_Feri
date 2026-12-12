@@ -56,6 +56,19 @@ class KeyFeedbackController(context: Context) {
     private val hasHardwareVibrator: Boolean by lazy {
         runCatching { vibrator?.hasVibrator() == true }.getOrDefault(false)
     }
+    private val hasVibratePermission: Boolean by lazy {
+        runCatching {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.VIBRATE
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
+    private val hasAmplitudeControl: Boolean by lazy {
+        runCatching {
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && (vibrator?.hasAmplitudeControl() == true)
+        }.getOrDefault(false)
+    }
 
     private var soundPool: SoundPool? = null
     private var stdSoundId: Int = 0
@@ -155,16 +168,11 @@ class KeyFeedbackController(context: Context) {
         lastHapticAtMs = now
 
         val vib = vibrator
-        val hasPerm = ContextCompat.checkSelfPermission(
-            appContext,
-            Manifest.permission.VIBRATE
-        ) == PackageManager.PERMISSION_GRANTED
-
-        if (vib != null && hasHardwareVibrator && hasPerm) {
+        if (vib != null && hasHardwareVibrator && hasVibratePermission) {
             val didVibrate = runCatching {
                 when {
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> {
-                        val amplitude = if (vib.hasAmplitudeControl()) {
+                        val amplitude = if (hasAmplitudeControl) {
                             KEY_VIBRATION_AMPLITUDE
                         } else {
                             VibrationEffect.DEFAULT_AMPLITUDE
@@ -178,7 +186,7 @@ class KeyFeedbackController(context: Context) {
                         vib.vibrate(effect, attrs)
                     }
                     Build.VERSION.SDK_INT >= Build.VERSION_CODES.O -> {
-                        val amplitude = if (vib.hasAmplitudeControl()) {
+                        val amplitude = if (hasAmplitudeControl) {
                             KEY_VIBRATION_AMPLITUDE
                         } else {
                             VibrationEffect.DEFAULT_AMPLITUDE

@@ -280,11 +280,12 @@ object WordSuggestionEngine {
         }
 
         // 4. Auto-correct candidate hints inside suggestion bar when prefix has no full match set
-        if (results.size < limit && autoCorrectEnabled && allowAutoCorrect && dict != null) {
+        if (results.size < limit && autoCorrectEnabled && allowAutoCorrect && dict != null && normalizedPrefix.length >= 2) {
             val corrections = dict.findAutoCorrectionCandidates(
                 word = normalizedPrefix,
                 language = language,
                 limit = limit - results.size,
+                allowSlowFallback = false,
                 isUserKnownWord = { cand ->
                     usePersonalized && (store?.isKnownUserWord(cand, language) == true)
                 }

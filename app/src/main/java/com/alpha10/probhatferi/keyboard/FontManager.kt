@@ -52,6 +52,7 @@ class FontManager(context: Context) {
     private val weightedCache = HashMap<Pair<Typeface, Int>, Typeface>()
     private val resolvedCache = HashMap<Triple<String, KeyFontRole, Int>, Typeface>()
 
+    @Synchronized
     fun resolveTypeface(text: String, role: KeyFontRole, weight: Int): Typeface {
         val key = Triple(text, role, weight)
         resolvedCache[key]?.let { return it }
@@ -75,13 +76,14 @@ class FontManager(context: Context) {
             KeyFontRole.EMOJI -> Typeface.DEFAULT
         }
         val result = applyWeight(preferred ?: Typeface.DEFAULT, weight)
-        if (resolvedCache.size > 512) {
+        if (resolvedCache.size > 1024) {
             resolvedCache.clear()
         }
         resolvedCache[key] = result
         return result
     }
 
+    @Synchronized
     fun buildDiagnosticReport(): FontStatusReport {
         val enCheck = englishBase?.let { hasAllCodePoints(it, "A") } ?: false
         val bnCheck = bengaliBase?.let { hasAllCodePoints(it, "ক") } ?: false
