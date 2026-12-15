@@ -308,10 +308,19 @@
     <string name="toolbar_settings">Settings</string>
     <string name="toolbar_theme">Theme</string>
     <string name="toolbar_mic">Voice Typing</string>
+    <string name="toolbar_number">Number &amp; Calculator</string>
     <string name="toolbar_clipboard">Clipboard</string>
     <string name="toolbar_emoji">Emoji</string>
     <string name="toolbar_edit">Editing Tools</string>
     <string name="toolbar_reset_keyboard">Return to Main Keyboard</string>
+    <string name="calc_hint">হিসাব লিখুন…</string>
+    <string name="calc_hint_en">Type calculation…</string>
+    <string name="calc_error">ত্রুটি</string>
+    <string name="calc_error_en">Error</string>
+    <string name="calc_div_zero">÷ ০</string>
+    <string name="calc_div_zero_en">÷ 0</string>
+    <string name="calc_clear_desc">Clear expression</string>
+    <string name="calc_insert_result_desc">Insert result</string>
 
     <string name="clipboard_empty">ক্লিপবোর্ড ইতিহাস খালি। টেক্সট কপি করলে এখানে জমা হবে।</string>
     <string name="clipboard_clear_label">Clear</string>

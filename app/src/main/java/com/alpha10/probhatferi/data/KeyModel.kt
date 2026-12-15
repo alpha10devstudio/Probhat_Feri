@@ -25,6 +25,7 @@ enum class KeyboardThemeMode {
 
 enum class DisplayPanelMode {
     NORMAL,
+    NUMBER,
     SYMBOL,
     CLIPBOARD,
     EMOJI,

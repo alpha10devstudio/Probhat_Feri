@@ -36,6 +36,7 @@ import com.alpha10.probhatferi.settings.SettingsRepository
 import com.alpha10.probhatferi.typing.DictionaryRepository
 import com.alpha10.probhatferi.typing.InputConnectionHelper
 import com.alpha10.probhatferi.typing.PersonalizedSuggestionRepository
+import com.alpha10.probhatferi.typing.VoiceSessionGuard
 import com.alpha10.probhatferi.typing.WordSuggestionEngine
 import com.alpha10.probhatferi.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
@@ -89,7 +90,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     private var speechRecognizer: SpeechRecognizer? = null
     private var isUsingOnDeviceRecognizer = false
     private var allowOnDevicePreference = true
-    private var isVoiceSessionActive = false
+    private val voiceSessionGuard = VoiceSessionGuard()
     private var isRecognizerBusy = false
     private var hasPartialComposing = false
     private var hasCommittedUtterance = false
@@ -138,7 +139,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                     kbView.updateSettings(settings, isSystemDarkMode())
                     kbView.setSmartEnterAction(effectiveSmartEnterAction())
                 }
-                if (voiceDisabledNow && isVoiceSessionActive) {
+                if (voiceDisabledNow && voiceSessionGuard.isSessionActive) {
                     stopVoiceSession(clearStatus = true)
                 }
                 if (autoDeleteChanged && settings.clipboardAutoDeleteHours > 0) {
@@ -273,6 +274,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
 
         if (event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_SPACE) {
+            stopVoiceIfActive()
             val kb = binding?.probhatKeyboardView
             val next = if (kb?.getLanguage() == KeyboardLanguage.BENGALI) {
                 KeyboardLanguage.ENGLISH
@@ -288,6 +290,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
 
         if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
+            if (event.isPrintingKey ||
+                keyCode == KeyEvent.KEYCODE_DEL ||
+                keyCode == KeyEvent.KEYCODE_ENTER ||
+                keyCode == KeyEvent.KEYCODE_SPACE
+            ) {
+                stopVoiceIfActive()
+            }
             val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
             if (lang == KeyboardLanguage.BENGALI) {
                 if (keyCode == KeyEvent.KEYCODE_DEL) {
@@ -333,6 +342,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     // ========== ProbhatKeyboardView.Listener ==========
 
     override fun onCommitText(text: String) {
+        stopVoiceIfActive()
         val kbView = binding?.probhatKeyboardView
         val lang = kbView?.getLanguage() ?: currentSettings.defaultLanguage
         val isBoundary = text == " " || text in InputConnectionHelper.PUNCTUATION_ATTACH_SET
@@ -352,6 +362,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onCommitSymbol(symbol: String) {
+        stopVoiceIfActive()
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
         if (symbol == " " || symbol in InputConnectionHelper.PUNCTUATION_ATTACH_SET) {
             handleWordBoundaryBeforeCommit(lang, symbol)
@@ -378,6 +389,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onCommitPair(open: String, close: String) {
+        stopVoiceIfActive()
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
         inputHelper.commitPair(
@@ -390,6 +402,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onBackspace() {
+        stopVoiceIfActive()
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: KeyboardLanguage.BENGALI
         val pendingUndo = lastAutoCorrection
         if (pendingUndo != null && tryRevertAutoCorrectionOnBackspace(pendingUndo)) {
@@ -402,6 +415,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onEnter() {
+        stopVoiceIfActive()
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
         val resolution = editorProfile.resolveSmartEnter(currentSettings.smartEnterEnabled)
         handleWordBoundaryBeforeCommit(
@@ -430,6 +444,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onLanguageChanged(language: KeyboardLanguage) {
+        stopVoiceIfActive()
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
         lastSuggestionFingerprint = null
@@ -443,6 +458,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onOpenSettings() {
+        stopVoiceIfActive()
         val intent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -457,7 +473,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             )
             return
         }
-        if (isVoiceSessionActive) {
+        if (voiceSessionGuard.isSessionActive) {
             stopVoiceSession(clearStatus = true)
             return
         }
@@ -469,6 +485,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onSuggestionSelected(word: String) {
+        stopVoiceIfActive()
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
@@ -488,6 +505,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onExtraSymbolSelected(item: ExtraSymbolItem) {
+        stopVoiceIfActive()
         inputHelper.commitSmartPunctuation(currentInputConnection, item.output, currentSettings, editorProfile)
         if (!editorProfile.isPassword) {
             serviceScope.launch(Dispatchers.IO) {
@@ -498,6 +516,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onEmojiSelected(emoji: String, baseEmoji: String?) {
+        stopVoiceIfActive()
         inputHelper.commitText(currentInputConnection, emoji)
         if (!editorProfile.isPassword) {
             serviceScope.launch(Dispatchers.IO) {
@@ -508,6 +527,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onEditingAction(action: EditingAction, selectMode: Boolean) {
+        stopVoiceIfActive()
         val clipboardAllowed = !editorProfile.isPassword || currentSettings.clipboardInPasswordFieldsEnabled
         val fallbackPaste = if (clipboardAllowed) latestClipboardItems.firstOrNull()?.text else null
         inputHelper.performEditingAction(
@@ -525,6 +545,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     override fun onPasteClipboardItem(entry: ClipboardEntry) {
+        stopVoiceIfActive()
         if (editorProfile.isPassword) {
             if (!currentSettings.clipboardInPasswordFieldsEnabled) return
             inputHelper.commitText(currentInputConnection, entry.text)
@@ -556,6 +577,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         serviceScope.launch {
             clipboardRepository.pruneExpiredNow(currentSettings.clipboardAutoDeleteHours)
         }
+    }
+
+    override fun onCommitCalculatorResult(result: String) {
+        stopVoiceIfActive()
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
+        inputHelper.commitText(currentInputConnection, result)
+        scheduleRefreshSuggestions()
     }
 
     // ========== INTERNAL HELPERS ==========
@@ -782,7 +811,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         cancelPendingVoiceRestart()
         allowOnDevicePreference = true
         consecutiveServiceErrors = 0
-        isVoiceSessionActive = true
+        voiceSessionGuard.startSession()
         updateListeningUi(partialText = null)
         beginRecognitionUtterance()
     }
@@ -810,15 +839,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     private fun createRecognitionListener(): RecognitionListener {
         return object : RecognitionListener {
             override fun onReadyForSpeech(params: Bundle?) {
+                if (!voiceSessionGuard.shouldAcceptCallback()) return
                 consecutiveServiceErrors = 0
-                if (isVoiceSessionActive) {
-                    updateListeningUi(partialText = null)
-                }
+                updateListeningUi(partialText = null)
             }
 
             override fun onBeginningOfSpeech() {}
             override fun onRmsChanged(rmsdB: Float) {
-                if (isVoiceSessionActive) {
+                if (voiceSessionGuard.shouldAcceptCallback()) {
                     binding?.probhatKeyboardView?.updateVoiceRms(rmsdB)
                 }
             }
@@ -829,7 +857,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             }
 
             override fun onPartialResults(partialResults: Bundle?) {
-                if (!isVoiceSessionActive || hasCommittedUtterance || !currentSettings.voicePartialResultsEnabled) {
+                if (!voiceSessionGuard.shouldAcceptCallback() ||
+                    hasCommittedUtterance ||
+                    !currentSettings.voicePartialResultsEnabled
+                ) {
                     return
                 }
                 val partial = partialResults
@@ -847,6 +878,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
             override fun onResults(results: Bundle?) {
                 isRecognizerBusy = false
+                if (!voiceSessionGuard.shouldAcceptCallback()) return
                 consecutiveServiceErrors = 0
                 if (!hasCommittedUtterance) {
                     val spoken = results
@@ -869,7 +901,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                     }
                 }
 
-                if (isVoiceSessionActive && currentInputConnection != null && isInputViewShown) {
+                if (voiceSessionGuard.isSessionActive && currentInputConnection != null && isInputViewShown) {
                     updateListeningUi(partialText = null)
                     scheduleVoiceRestart(delayMs = 150L)
                 } else {
@@ -879,6 +911,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
             override fun onError(error: Int) {
                 isRecognizerBusy = false
+                if (!voiceSessionGuard.shouldAcceptCallback()) {
+                    // Late recognizer error after voice session stopped: preserve text and cursor untouched.
+                    return
+                }
                 if (hasPartialComposing) {
                     if (error == SpeechRecognizer.ERROR_NO_MATCH ||
                         error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT
@@ -889,8 +925,6 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                     }
                     hasPartialComposing = false
                 }
-
-                if (!isVoiceSessionActive) return
 
                 if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
                     stopVoiceSession(clearStatus = false)
@@ -958,7 +992,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     private fun beginRecognitionUtterance() {
-        if (!isVoiceSessionActive || isRecognizerBusy || currentInputConnection == null) return
+        if (!voiceSessionGuard.isSessionActive || isRecognizerBusy || currentInputConnection == null) return
         val hasPerm = ContextCompat.checkSelfPermission(
             this,
             Manifest.permission.RECORD_AUDIO
@@ -973,6 +1007,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
 
         val recognizer = ensureSpeechRecognizer()
+        if (voiceSessionGuard.beginUtterance() == null) return
         hasPartialComposing = false
         hasCommittedUtterance = false
 
@@ -1000,9 +1035,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     private fun scheduleVoiceRestart(delayMs: Long) {
         cancelPendingVoiceRestart()
+        val scheduledGen = voiceSessionGuard.sessionGeneration
         val runnable = Runnable {
             pendingVoiceRestartRunnable = null
-            if (isVoiceSessionActive && currentInputConnection != null && isInputViewShown) {
+            if (voiceSessionGuard.shouldRestart(scheduledGen) &&
+                currentInputConnection != null &&
+                isInputViewShown
+            ) {
                 beginRecognitionUtterance()
             }
         }
@@ -1029,10 +1068,16 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         )
     }
 
+    private fun stopVoiceIfActive() {
+        if (voiceSessionGuard.isSessionActive || isRecognizerBusy || hasPartialComposing) {
+            stopVoiceSession(clearStatus = true)
+        }
+    }
+
     private fun stopVoiceSession(clearStatus: Boolean) {
         cancelPendingVoiceRestart()
-        val wasActive = isVoiceSessionActive || isRecognizerBusy
-        isVoiceSessionActive = false
+        val wasActive = voiceSessionGuard.isSessionActive || isRecognizerBusy
+        voiceSessionGuard.stopSession()
         isRecognizerBusy = false
         if (hasPartialComposing) {
             runCatching { currentInputConnection?.finishComposingText() }
