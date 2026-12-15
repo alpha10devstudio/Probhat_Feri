@@ -313,12 +313,12 @@
     <string name="toolbar_emoji">Emoji</string>
     <string name="toolbar_edit">Editing Tools</string>
     <string name="toolbar_reset_keyboard">Return to Main Keyboard</string>
-    <string name="calc_hint">হিসাব লিখুন…</string>
-    <string name="calc_hint_en">Type calculation…</string>
+    <string name="calc_hint">সংখ্যা বা হিসাব…</string>
+    <string name="calc_hint_en">Number or calc…</string>
     <string name="calc_error">ত্রুটি</string>
     <string name="calc_error_en">Error</string>
-    <string name="calc_div_zero">÷ ০</string>
-    <string name="calc_div_zero_en">÷ 0</string>
+    <string name="calc_div_zero">অবৈধ (÷০)</string>
+    <string name="calc_div_zero_en">Invalid (÷0)</string>
     <string name="calc_clear_desc">Clear expression</string>
     <string name="calc_insert_result_desc">Insert result</string>
 

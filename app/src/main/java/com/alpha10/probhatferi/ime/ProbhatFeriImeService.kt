@@ -36,6 +36,7 @@ import com.alpha10.probhatferi.settings.SettingsRepository
 import com.alpha10.probhatferi.typing.DictionaryRepository
 import com.alpha10.probhatferi.typing.InputConnectionHelper
 import com.alpha10.probhatferi.typing.PersonalizedSuggestionRepository
+import com.alpha10.probhatferi.typing.SmartCalculatorEngine
 import com.alpha10.probhatferi.typing.VoiceSessionGuard
 import com.alpha10.probhatferi.typing.WordSuggestionEngine
 import com.alpha10.probhatferi.ui.MainActivity
@@ -205,6 +206,9 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
             kbView.setLanguage(KeyboardLanguage.ENGLISH)
         }
+        if (restarting && kbView.isNumericMode()) {
+            syncNumericDisplayFromEditor()
+        }
         serviceScope.launch {
             clipboardRepository.pruneExpiredNow(currentSettings.clipboardAutoDeleteHours)
         }
@@ -251,6 +255,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             candidatesEnd
         )
         inputHelper.notifyExternalSelectionChanged(newSelStart, newSelEnd)
+        syncNumericDisplayFromEditor()
         scheduleRefreshSuggestions()
     }
 
@@ -301,12 +306,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             if (lang == KeyboardLanguage.BENGALI) {
                 if (keyCode == KeyEvent.KEYCODE_DEL) {
                     inputHelper.backspace(currentInputConnection, KeyboardLanguage.BENGALI, currentSettings)
+                    syncNumericDisplayFromEditor()
                     scheduleRefreshSuggestions()
                     return true
                 }
                 val mapped = mapPhysicalKeyToBangla(keyCode, event.isShiftPressed)
                 if (mapped != null) {
                     inputHelper.commitBengaliText(currentInputConnection, mapped, currentSettings, editorProfile)
+                    syncNumericDisplayFromEditor()
                     scheduleRefreshSuggestions()
                     return true
                 }
@@ -427,6 +434,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             profile = editorProfile,
             smartEnterEnabled = currentSettings.smartEnterEnabled
         )
+        syncNumericDisplayFromEditor()
         scheduleRefreshSuggestions()
     }
 
@@ -579,15 +587,103 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
     }
 
-    override fun onCommitCalculatorResult(result: String) {
+    override fun onNumericPanelOpened() {
+        stopVoiceIfActive()
+        syncNumericDisplayFromEditor()
+    }
+
+    override fun onNumericKeyInput(text: String) {
         stopVoiceIfActive()
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
-        inputHelper.commitText(currentInputConnection, result)
+        val ic = currentInputConnection
+        val beforePrev = runCatching {
+            ic?.getTextBeforeCursor(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH, 0)?.toString()
+        }.getOrNull()
+        val committed = inputHelper.commitText(ic, text)
+        if (committed) {
+            val after = runCatching {
+                ic?.getTextBeforeCursor(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH, 0)?.toString()
+            }.getOrNull()
+            val effectiveBefore = if (after != null && after != beforePrev) {
+                after
+            } else {
+                (beforePrev ?: "") + text
+            }
+            syncNumericDisplayFromEditor(effectiveBefore)
+        } else {
+            syncNumericDisplayFromEditor()
+        }
+        scheduleRefreshSuggestions()
+    }
+
+    override fun onNumericBackspace() {
+        stopVoiceIfActive()
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
+        val ic = currentInputConnection
+        val selected = runCatching { ic?.getSelectedText(0) }.getOrNull()
+        val beforePrev = runCatching {
+            ic?.getTextBeforeCursor(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH, 0)?.toString()
+        }.getOrNull()
+        val deleted = inputHelper.backspaceSingleChar(ic)
+        val after = runCatching {
+            ic?.getTextBeforeCursor(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH, 0)?.toString()
+        }.getOrNull()
+        when {
+            after != null && (after != beforePrev || !selected.isNullOrEmpty()) -> {
+                syncNumericDisplayFromEditor(after)
+            }
+            deleted && !beforePrev.isNullOrEmpty() -> {
+                val cp = Character.codePointBefore(beforePrev, beforePrev.length)
+                val fallback = beforePrev.substring(0, beforePrev.length - Character.charCount(cp))
+                syncNumericDisplayFromEditor(fallback)
+            }
+            else -> syncNumericDisplayFromEditor()
+        }
+        scheduleRefreshSuggestions()
+    }
+
+    override fun onReplaceNumericExpressionWithResult(expectedExpression: String, result: String) {
+        stopVoiceIfActive()
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
+        val ic = currentInputConnection
+        val beforePrev = runCatching {
+            ic?.getTextBeforeCursor(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH, 0)?.toString()
+        }.getOrNull()
+        val replaced = inputHelper.replaceExpressionBeforeCursor(ic, expectedExpression, result)
+        if (replaced) {
+            val after = runCatching {
+                ic?.getTextBeforeCursor(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH, 0)?.toString()
+            }.getOrNull()
+            val effectiveBefore = if (after != null && after != beforePrev) {
+                after
+            } else if (beforePrev != null && beforePrev.endsWith(expectedExpression)) {
+                beforePrev.dropLast(expectedExpression.length) + result
+            } else {
+                result
+            }
+            syncNumericDisplayFromEditor(effectiveBefore)
+        } else {
+            syncNumericDisplayFromEditor()
+        }
         scheduleRefreshSuggestions()
     }
 
     // ========== INTERNAL HELPERS ==========
+
+    private fun syncNumericDisplayFromEditor(explicitBeforeText: String? = null) {
+        val kbView = binding?.probhatKeyboardView ?: return
+        if (!kbView.isNumericMode()) return
+        val before = explicitBeforeText ?: runCatching {
+            currentInputConnection
+                ?.getTextBeforeCursor(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH, 0)
+                ?.toString()
+        }.getOrNull().orEmpty()
+        val expr = SmartCalculatorEngine.extractNumericExpressionBeforeCursor(before)
+        kbView.syncNumericExpressionFromEditor(expr)
+    }
 
     private fun handleWordBoundaryBeforeCommit(language: KeyboardLanguage, boundaryText: String) {
         val ic = currentInputConnection ?: return

@@ -508,6 +508,30 @@ class InputConnectionHelper {
         }
     }
 
+    fun replaceExpressionBeforeCursor(
+        ic: InputConnection?,
+        expectedExpression: String,
+        replacement: String
+    ): Boolean {
+        if (ic == null || expectedExpression.isEmpty() || replacement.isEmpty()) return false
+        return runCatching {
+            val before = ic.getTextBeforeCursor(expectedExpression.length + 8, 0)?.toString().orEmpty()
+            if (!before.endsWith(expectedExpression)) return@runCatching false
+            ic.beginBatchEdit()
+            val deleted = ic.deleteSurroundingText(expectedExpression.length, 0)
+            val ok = if (deleted) {
+                ic.commitText(replacement, 1)
+            } else {
+                false
+            }
+            ic.endBatchEdit()
+            ok
+        }.getOrElse {
+            runCatching { ic.endBatchEdit() }
+            false
+        }
+    }
+
     /**
      * Moves the cursor left (delta < 0) or right (delta > 0) by 1 Unicode character position.
      * Safely collapses any active selection and clamps strictly within [0, text.length].
@@ -641,6 +665,32 @@ class InputConnectionHelper {
             val deleteCount = UnicodeComposer.backspaceDeleteLength(before, language)
             if (deleteCount > 0) {
                 ic.deleteSurroundingText(deleteCount, 0)
+            } else {
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
+                ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))
+                true
+            }
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Deletes strictly one character (or active selection) for Numeric Layout without
+     * auto-pair double-deletion or Bengali conjunct heuristics.
+     */
+    fun backspaceSingleChar(ic: InputConnection?): Boolean {
+        if (ic == null) return false
+        return runCatching {
+            val selected = ic.getSelectedText(0)
+            if (!selected.isNullOrEmpty()) {
+                suppressSmartSpaceAfterBackspace = false
+                ic.commitText("", 1)
+                return@runCatching true
+            }
+            val before = ic.getTextBeforeCursor(4, 0)
+            if (!before.isNullOrEmpty()) {
+                val cp = Character.codePointBefore(before, before.length)
+                val count = Character.charCount(cp)
+                ic.deleteSurroundingText(count, 0)
             } else {
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DEL))
                 ic.sendKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DEL))

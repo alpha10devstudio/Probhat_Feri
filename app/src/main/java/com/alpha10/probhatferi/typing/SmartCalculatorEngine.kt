@@ -7,6 +7,7 @@ import java.math.RoundingMode
 
 sealed interface CalculatorEvaluation {
     data object Empty : CalculatorEvaluation
+    data object PlainNumber : CalculatorEvaluation
     data object Incomplete : CalculatorEvaluation
     data object DivisionByZero : CalculatorEvaluation
     data object Invalid : CalculatorEvaluation
@@ -17,12 +18,15 @@ sealed interface CalculatorEvaluation {
 }
 
 /**
- * Safe recursive-descent mathematical expression evaluator and expression buffer
- * for PROBHAT FERI's inline Smart Calculator. Never executes dynamic code or eval().
+ * Safe recursive-descent mathematical expression evaluator and InputConnection suffix extractor
+ * for PROBHAT FERI's Numeric Layout Smart Calculator. Never uses eval() or dynamic execution.
+ *
+ * Percentage (%) uses a deterministic postfix convention: `x%` evaluates as `x ÷ 100`
+ * (e.g. `50% = 0.5`, `200 × 10% = 20`, `500 + 10% = 500.1`).
  */
 object SmartCalculatorEngine {
 
-    const val MAX_EXPRESSION_LENGTH = 60
+    const val MAX_EXPRESSION_LENGTH = 120
 
     private val CALC_MC = MathContext(16, RoundingMode.HALF_UP)
     private val HUNDRED = BigDecimal("100")
@@ -37,6 +41,46 @@ object SmartCalculatorEngine {
         data object Percent : Token
         data class OpenBracket(val symbol: Char) : Token
         data class CloseBracket(val symbol: Char) : Token
+    }
+
+    fun isExpressionCharacter(ch: Char): Boolean {
+        return ch in '0'..'9' ||
+            ch in '\u09E6'..'\u09EF' ||
+            ch == '.' ||
+            ch == '+' ||
+            ch == '-' ||
+            ch == '\u2212' ||
+            ch == '*' ||
+            ch == '\u00D7' ||
+            ch == '/' ||
+            ch == '\u00F7' ||
+            ch == '%' ||
+            ch == '(' ||
+            ch == ')' ||
+            ch == '[' ||
+            ch == ']' ||
+            ch == '{' ||
+            ch == '}'
+    }
+
+    fun extractNumericExpressionBeforeCursor(
+        textBeforeCursor: CharSequence?,
+        maxLength: Int = MAX_EXPRESSION_LENGTH
+    ): String {
+        if (textBeforeCursor.isNullOrEmpty()) return ""
+        var start = textBeforeCursor.length
+        var count = 0
+        while (start > 0 && count < maxLength) {
+            val ch = textBeforeCursor[start - 1]
+            if (!isExpressionCharacter(ch)) break
+            start--
+            count++
+        }
+        return if (start == textBeforeCursor.length) {
+            ""
+        } else {
+            textBeforeCursor.subSequence(start, textBeforeCursor.length).toString()
+        }
     }
 
     fun localizeDigits(input: String, language: KeyboardLanguage): String {
@@ -105,6 +149,10 @@ object SmartCalculatorEngine {
         val preValidation = validateStructure(tokens)
         if (preValidation != null) return preValidation
 
+        if (!containsCalculationOperation(tokens)) {
+            return CalculatorEvaluation.PlainNumber
+        }
+
         return try {
             val parser = Parser(tokens)
             val result = parser.parseExpression()
@@ -123,6 +171,31 @@ object SmartCalculatorEngine {
         } catch (_: CalcInvalidException) {
             CalculatorEvaluation.Invalid
         }
+    }
+
+    /**
+     * Plain numbers (such as phone numbers `+8801712345678`, OTP `482910`, or decimals `12.50`)
+     * should not trigger unnecessary calculation results.
+     */
+    private fun containsCalculationOperation(tokens: List<Token>): Boolean {
+        for (idx in tokens.indices) {
+            val tok = tokens[idx]
+            val prev = tokens.getOrNull(idx - 1)
+            when (tok) {
+                is Token.Percent -> return true
+                is Token.Operator -> {
+                    val isUnaryLeading = prev == null || prev is Token.OpenBracket
+                    if (!isUnaryLeading) return true
+                }
+                is Token.OpenBracket -> {
+                    if (prev is Token.Number || prev is Token.CloseBracket || prev is Token.Percent) {
+                        return true // implicit multiplication
+                    }
+                }
+                else -> Unit
+            }
+        }
+        return false
     }
 
     private fun tokenize(expr: String): List<Token> {
@@ -180,7 +253,7 @@ object SmartCalculatorEngine {
     }
 
     private fun validateStructure(tokens: List<Token>): CalculatorEvaluation? {
-        val bracketStack = ArrayList<Pair<Char, Int>>() // bracket char to token index
+        val bracketStack = ArrayList<Pair<Char, Int>>()
         var prev: Token? = null
 
         for (idx in tokens.indices) {
@@ -192,7 +265,7 @@ object SmartCalculatorEngine {
                 is Token.CloseBracket -> {
                     val top = bracketStack.removeLastOrNull() ?: return CalculatorEvaluation.Invalid
                     if (!bracketsMatch(top.first, tok.symbol)) return CalculatorEvaluation.Invalid
-                    if (top.second == idx - 1) return CalculatorEvaluation.Invalid // Empty () [] {}
+                    if (top.second == idx - 1) return CalculatorEvaluation.Invalid
                     if (prev is Token.Operator || prev is Token.OpenBracket) return CalculatorEvaluation.Invalid
                 }
                 is Token.Operator -> {
@@ -276,7 +349,6 @@ object SmartCalculatorEngine {
                         }
                     }
                     tok is Token.OpenBracket -> {
-                        // Implicit multiplication: 2(3+4), (1+2)(3+4), 50%(20)
                         val right = parseFactor()
                         value = value.multiply(right, CALC_MC)
                     }
@@ -323,112 +395,5 @@ object SmartCalculatorEngine {
                 else -> throw CalcInvalidException()
             }
         }
-    }
-}
-
-/**
- * Editable expression state for the inline Smart Calculator Context Row.
- * Tracks expression text (capped at 60 characters), cursor index, language localization,
- * and post-insert/result-accept transitions without touching Text Editor state.
- */
-class SmartCalculatorSession(
-    initialLanguage: KeyboardLanguage = KeyboardLanguage.BENGALI
-) {
-    var language: KeyboardLanguage = initialLanguage
-        private set
-
-    var expression: String = ""
-        private set
-
-    var cursorIndex: Int = 0
-        private set
-
-    var justCommittedResult: Boolean = false
-        private set
-
-    fun canInsert(token: String): Boolean {
-        val baseLen = if (justCommittedResult && isStartingFreshWith(token)) 0 else expression.length
-        return baseLen + token.length <= SmartCalculatorEngine.MAX_EXPRESSION_LENGTH
-    }
-
-    private fun isStartingFreshWith(token: String): Boolean {
-        if (token.isEmpty()) return false
-        val first = token[0]
-        return first in '0'..'9' ||
-            first in '\u09E6'..'\u09EF' ||
-            first == '.' ||
-            first == '(' ||
-            first == '[' ||
-            first == '{'
-    }
-
-    fun insertAtCursor(rawToken: String): Boolean {
-        if (rawToken.isEmpty()) return false
-        val localized = SmartCalculatorEngine.localizeDigits(rawToken, language)
-        if (justCommittedResult) {
-            if (isStartingFreshWith(localized)) {
-                expression = ""
-                cursorIndex = 0
-            }
-            justCommittedResult = false
-        }
-        if (expression.length + localized.length > SmartCalculatorEngine.MAX_EXPRESSION_LENGTH) {
-            return false
-        }
-        val safeCursor = cursorIndex.coerceIn(0, expression.length)
-        expression = expression.substring(0, safeCursor) + localized + expression.substring(safeCursor)
-        cursorIndex = safeCursor + localized.length
-        return true
-    }
-
-    fun backspaceAtCursor(): Boolean {
-        justCommittedResult = false
-        if (expression.isEmpty()) return false
-        val safeCursor = cursorIndex.coerceIn(0, expression.length)
-        if (safeCursor == 0) return false
-        expression = expression.substring(0, safeCursor - 1) + expression.substring(safeCursor)
-        cursorIndex = safeCursor - 1
-        return true
-    }
-
-    fun setCursor(index: Int) {
-        justCommittedResult = false
-        cursorIndex = index.coerceIn(0, expression.length)
-    }
-
-    fun moveCursor(delta: Int) {
-        justCommittedResult = false
-        cursorIndex = (cursorIndex + delta).coerceIn(0, expression.length)
-    }
-
-    fun setLanguage(newLanguage: KeyboardLanguage) {
-        if (language == newLanguage) return
-        language = newLanguage
-        if (expression.isNotEmpty()) {
-            expression = SmartCalculatorEngine.localizeDigits(expression, newLanguage)
-            cursorIndex = cursorIndex.coerceIn(0, expression.length)
-        }
-    }
-
-    fun evaluate(): CalculatorEvaluation {
-        return SmartCalculatorEngine.evaluate(expression, language)
-    }
-
-    /**
-     * Applies evaluation result inside Calculator Display (on '=' key press or result insertion).
-     * Never modifies any Text Editor directly.
-     */
-    fun acceptResult(formattedResult: String, markCommitted: Boolean = true) {
-        val localized = SmartCalculatorEngine.localizeDigits(formattedResult, language)
-            .take(SmartCalculatorEngine.MAX_EXPRESSION_LENGTH)
-        expression = localized
-        cursorIndex = localized.length
-        justCommittedResult = markCommitted
-    }
-
-    fun clear() {
-        expression = ""
-        cursorIndex = 0
-        justCommittedResult = false
     }
 }

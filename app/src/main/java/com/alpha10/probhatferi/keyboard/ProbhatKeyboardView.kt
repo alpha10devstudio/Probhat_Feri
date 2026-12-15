@@ -2,9 +2,7 @@ package com.alpha10.probhatferi.keyboard
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
@@ -60,7 +58,7 @@ import com.alpha10.probhatferi.layout.EnglishLayout
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.layout.SymbolLayout
 import com.alpha10.probhatferi.typing.CalculatorEvaluation
-import com.alpha10.probhatferi.typing.SmartCalculatorSession
+import com.alpha10.probhatferi.typing.SmartCalculatorEngine
 import java.util.concurrent.Executors
 import kotlin.math.abs
 
@@ -97,7 +95,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         fun onDeleteClipboardItem(entry: ClipboardEntry)
         fun onClearUnpinnedClipboard()
         fun onClipboardOpened()
-        fun onCommitCalculatorResult(result: String)
+        fun onNumericPanelOpened()
+        fun onNumericKeyInput(text: String)
+        fun onNumericBackspace()
+        fun onReplaceNumericExpressionWithResult(expectedExpression: String, result: String)
     }
 
     private var listener: Listener? = null
@@ -171,11 +172,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var suggestionEditBtn: FrameLayout? = null
     private var suggestionEditIcon: ImageView? = null
 
-    private val calculatorSession = SmartCalculatorSession(language)
+    private var numericLanguage: KeyboardLanguage = language
+    private var syncedNumericExpression: String = ""
+    private var numericEvaluationHighlighted: Boolean = false
     private var calculatorScrollView: HorizontalScrollView? = null
-    private var calculatorExpressionView: CalculatorExpressionTextView? = null
-    private var calculatorClearBtn: View? = null
-    private var calculatorResultView: TextView? = null
+    private var calculatorExpressionView: TextView? = null
+    private var calculatorLiveResultView: TextView? = null
+    private var calculatorInsertBtn: FrameLayout? = null
+    private var calculatorInsertIcon: ImageView? = null
 
     private var feedbackController: KeyFeedbackController? = KeyFeedbackController(context)
 
@@ -237,7 +241,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         if (oldSettings.defaultLanguage != newSettings.defaultLanguage) {
             language = newSettings.defaultLanguage
-            calculatorSession.setLanguage(newSettings.defaultLanguage)
+            if (displayMode != DisplayPanelMode.NUMBER) {
+                numericLanguage = newSettings.defaultLanguage
+            }
         }
         if (displayMode != DisplayPanelMode.SYMBOL) {
             activeSymbolCategory = SymbolCategory.GENERAL
@@ -279,7 +285,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     fun setLanguage(newLanguage: KeyboardLanguage) {
         if (language != newLanguage) {
             language = newLanguage
-            calculatorSession.setLanguage(newLanguage)
+            numericLanguage = newLanguage
             shiftState = ShiftState.OFF
             if (displayMode == DisplayPanelMode.SYMBOL) {
                 displayMode = DisplayPanelMode.NORMAL
@@ -296,6 +302,17 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     fun getLanguage(): KeyboardLanguage = language
 
     fun isSymbolMode(): Boolean = displayMode == DisplayPanelMode.SYMBOL
+
+    fun isNumericMode(): Boolean = displayMode == DisplayPanelMode.NUMBER
+
+    fun syncNumericExpressionFromEditor(expression: String) {
+        if (syncedNumericExpression == expression && !numericEvaluationHighlighted) return
+        syncedNumericExpression = expression
+        numericEvaluationHighlighted = false
+        if (displayMode == DisplayPanelMode.NUMBER && !isVoiceListening && voiceStatusMessage == null) {
+            updateCalculatorContextRow(resolveColors(), scrollToEnd = true)
+        }
+    }
 
     fun setSensitiveField(sensitive: Boolean) {
         if (isSensitiveField != sensitive) {
@@ -417,7 +434,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             pendingConfirmation != null ||
             isEditingSelectActive ||
             activeClipboardTab != ClipboardTab.RECENT ||
-            calculatorSession.expression.isNotEmpty()
+            syncedNumericExpression.isNotEmpty() ||
+            numericEvaluationHighlighted ||
+            numericLanguage != language
         displayMode = DisplayPanelMode.NORMAL
         activeSymbolCategory = SymbolCategory.GENERAL
         generalSymbolGridMode = false
@@ -430,7 +449,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         pendingConfirmation = null
         isEditingSelectActive = false
         activeClipboardTab = ClipboardTab.RECENT
-        calculatorSession.clear()
+        numericLanguage = language
+        syncedNumericExpression = ""
+        numericEvaluationHighlighted = false
         dismissPopups()
         if (stateChanged || forceRender) {
             render()
@@ -524,8 +545,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private fun clearCalculatorRowRefs() {
         calculatorScrollView = null
         calculatorExpressionView = null
-        calculatorClearBtn = null
-        calculatorResultView = null
+        calculatorLiveResultView = null
+        calculatorInsertBtn = null
+        calculatorInsertIcon = null
     }
 
     private fun render() {
@@ -584,7 +606,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             val cachedExpr = calculatorExpressionView
             val cachedScroll = calculatorScrollView
             if (cachedExpr != null && cachedScroll != null && cachedScroll.parent === contextRowContainer) {
-                updateCalculatorContextRow(colors, scrollToCursor = false)
+                updateCalculatorContextRow(colors, scrollToEnd = false)
             } else {
                 clearCalculatorRowRefs()
                 contextRowContainer.removeAllViews()
@@ -606,25 +628,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     private fun renderCalculatorContextRow(colors: ResolvedThemePalette) {
+        val leftSlot = LinearLayout(context).apply {
+            orientation = HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            background = roundedDrawable(colors.contextBg, 7)
+            setPadding(dp(6), dp(2), dp(6), dp(2))
+        }
+
         val scroll = HorizontalScrollView(context).apply {
             isHorizontalScrollBarEnabled = false
             overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
             isFillViewport = true
-            background = roundedDrawable(colors.contextBg, 7)
         }
 
-        val exprView = CalculatorExpressionTextView(context).apply {
-            setPadding(dp(8), dp(2), dp(8), dp(2))
+        val exprView = TextView(context).apply {
+            setPadding(dp(2), 0, dp(4), 0)
             gravity = Gravity.CENTER_VERTICAL or Gravity.START
             maxLines = 1
             setSingleLine(true)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
-            onCursorTapped = { newOffset ->
-                if (calculatorSession.expression.isNotEmpty()) {
-                    calculatorSession.setCursor(newOffset)
-                    updateCalculatorContextRow(resolveColors(), scrollToCursor = false)
-                }
-            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
         }
         scroll.addView(
             exprView,
@@ -635,163 +657,162 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
         calculatorScrollView = scroll
         calculatorExpressionView = exprView
-        contextRowContainer.addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        leftSlot.addView(scroll, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
 
-        val clearBtn = TextView(context).apply {
-            text = "C"
-            setTextColor(colors.specialKeyText)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            typeface = fontManager.resolveTypeface("C", KeyFontRole.ENGLISH, 600)
-            gravity = Gravity.CENTER
-            background = roundedDrawable(colors.specialBg, 7)
-            contentDescription = context.getString(R.string.calc_clear_desc)
-            setOnClickListener {
-                performKeyFeedback(this)
-                calculatorSession.clear()
-                updateCalculatorContextRow(resolveColors(), scrollToCursor = true)
-            }
-        }
-        calculatorClearBtn = clearBtn
-        contextRowContainer.addView(
-            clearBtn,
-            LayoutParams(dp(28), LayoutParams.MATCH_PARENT).apply {
-                marginStart = dp(4)
-            }
-        )
-
-        val resultBtn = TextView(context).apply {
-            gravity = Gravity.CENTER
+        val liveResultView = TextView(context).apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
-            minWidth = dp(52)
-            maxWidth = dp(140)
-            setPadding(dp(10), dp(2), dp(10), dp(2))
-            contentDescription = context.getString(R.string.calc_insert_result_desc)
-            setOnClickListener {
-                val eval = calculatorSession.evaluate()
-                if (eval is CalculatorEvaluation.Valid) {
-                    performKeyFeedback(this)
-                    listener?.onCommitCalculatorResult(eval.formattedResult)
-                    calculatorSession.acceptResult(eval.formattedResult, markCommitted = true)
-                    updateCalculatorContextRow(resolveColors(), scrollToCursor = true)
-                }
-            }
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            maxWidth = dp(128)
+            setPadding(dp(8), dp(1), dp(8), dp(1))
+            visibility = View.GONE
         }
-        calculatorResultView = resultBtn
-        contextRowContainer.addView(
-            resultBtn,
+        calculatorLiveResultView = liveResultView
+        leftSlot.addView(
+            liveResultView,
             LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT).apply {
                 marginStart = dp(4)
             }
         )
 
-        updateCalculatorContextRow(colors, scrollToCursor = true)
-    }
+        contextRowContainer.addView(leftSlot, LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
 
-    private fun updateCalculatorContextRow(colors: ResolvedThemePalette, scrollToCursor: Boolean) {
-        val exprView = calculatorExpressionView ?: return
-        val scrollView = calculatorScrollView
-        val clearBtn = calculatorClearBtn
-        val resultView = calculatorResultView ?: return
-
-        calculatorSession.setLanguage(language)
-        val expr = calculatorSession.expression
-        val role = if (language == KeyboardLanguage.BENGALI) KeyFontRole.BENGALI else KeyFontRole.ENGLISH
-        val hintText = context.getString(
-            if (language == KeyboardLanguage.BENGALI) R.string.calc_hint else R.string.calc_hint_en
+        val insertBtn = FrameLayout(context).apply {
+            contentDescription = context.getString(R.string.calc_insert_result_desc)
+            setOnClickListener {
+                val expr = syncedNumericExpression
+                val eval = SmartCalculatorEngine.evaluate(expr, numericLanguage)
+                if (expr.isNotEmpty() && eval is CalculatorEvaluation.Valid) {
+                    performKeyFeedback(this)
+                    listener?.onReplaceNumericExpressionWithResult(expr, eval.formattedResult)
+                }
+            }
+        }
+        val insertIcon = ImageView(context).apply {
+            setImageResource(R.drawable.ic_insert_result)
+        }
+        insertBtn.addView(insertIcon, FrameLayout.LayoutParams(dp(18), dp(18), Gravity.CENTER))
+        calculatorInsertBtn = insertBtn
+        calculatorInsertIcon = insertIcon
+        contextRowContainer.addView(
+            insertBtn,
+            LayoutParams(dp(36), LayoutParams.MATCH_PARENT).apply {
+                marginStart = dp(6)
+            }
         )
 
-        scrollView?.background = roundedDrawable(colors.contextBg, 7)
-        exprView.cursorColor = colors.accent
+        updateCalculatorContextRow(colors, scrollToEnd = true)
+    }
+
+    private fun updateCalculatorContextRow(colors: ResolvedThemePalette, scrollToEnd: Boolean) {
+        val exprView = calculatorExpressionView ?: return
+        val scrollView = calculatorScrollView
+        val liveResultView = calculatorLiveResultView ?: return
+        val insertBtn = calculatorInsertBtn ?: return
+        val insertIcon = calculatorInsertIcon ?: return
+
+        val expr = syncedNumericExpression
+        val role = if (numericLanguage == KeyboardLanguage.BENGALI) {
+            KeyFontRole.BENGALI
+        } else {
+            KeyFontRole.ENGLISH
+        }
+        val hintText = context.getString(
+            if (numericLanguage == KeyboardLanguage.BENGALI) R.string.calc_hint else R.string.calc_hint_en
+        )
+
+        (scrollView?.parent as? View)?.background = roundedDrawable(colors.contextBg, 7)
+
         if (expr.isEmpty()) {
             exprView.text = hintText
             exprView.setTextColor(colors.muted)
             exprView.typeface = fontManager.resolveTypeface(hintText, role, settings.keyFontWeight.weight)
-            exprView.cursorIndex = 0
-            exprView.showCursor = true
-            clearBtn?.visibility = View.GONE
         } else {
             exprView.text = expr
             exprView.setTextColor(colors.text)
             exprView.typeface = fontManager.resolveTypeface(expr, role, settings.keyFontWeight.weight)
-            exprView.cursorIndex = calculatorSession.cursorIndex.coerceIn(0, expr.length)
-            exprView.showCursor = true
-            clearBtn?.visibility = View.VISIBLE
-            clearBtn?.background = roundedDrawable(colors.specialBg, 7)
-            (clearBtn as? TextView)?.setTextColor(colors.specialKeyText)
         }
 
-        val eval = calculatorSession.evaluate()
+        val eval = SmartCalculatorEngine.evaluate(expr, numericLanguage)
         when (eval) {
             is CalculatorEvaluation.Valid -> {
                 val label = "= ${eval.formattedResult}"
-                resultView.visibility = View.VISIBLE
-                resultView.isClickable = true
-                resultView.text = label
-                resultView.setTextColor(colors.toolbarActiveIcon)
-                resultView.typeface = fontManager.resolveTypeface(label, role, 700)
-                resultView.background = roundedDrawable(colors.toolbarActiveBg, 7)
+                liveResultView.visibility = View.VISIBLE
+                liveResultView.text = label
+                liveResultView.setTextColor(
+                    if (numericEvaluationHighlighted) colors.toolbarActiveIcon else colors.accent
+                )
+                liveResultView.typeface = fontManager.resolveTypeface(label, role, 700)
+                liveResultView.background = roundedDrawable(
+                    if (numericEvaluationHighlighted) colors.toolbarActiveBg else colors.specialBg,
+                    6
+                )
+
+                insertBtn.isEnabled = true
+                insertBtn.isClickable = true
+                insertBtn.alpha = 1f
+                insertBtn.background = roundedDrawable(colors.toolbarActiveBg, 7)
+                insertIcon.setColorFilter(colors.toolbarActiveIcon)
             }
             is CalculatorEvaluation.DivisionByZero -> {
                 val msg = context.getString(
-                    if (language == KeyboardLanguage.BENGALI) R.string.calc_div_zero else R.string.calc_div_zero_en
+                    if (numericLanguage == KeyboardLanguage.BENGALI) R.string.calc_div_zero else R.string.calc_div_zero_en
                 )
-                resultView.visibility = View.VISIBLE
-                resultView.isClickable = false
-                resultView.text = msg
-                resultView.setTextColor(Color.parseColor("#F87171"))
-                resultView.typeface = fontManager.resolveTypeface(msg, role, 600)
-                resultView.background = roundedDrawable(colors.contextBg, 7)
+                liveResultView.visibility = View.VISIBLE
+                liveResultView.text = msg
+                liveResultView.setTextColor(Color.parseColor("#F87171"))
+                liveResultView.typeface = fontManager.resolveTypeface(msg, role, 600)
+                liveResultView.background = roundedDrawable(colors.specialBg, 6)
+
+                insertBtn.isEnabled = false
+                insertBtn.isClickable = false
+                insertBtn.alpha = 0.35f
+                insertBtn.background = roundedDrawable(colors.contextBg, 7)
+                insertIcon.setColorFilter(colors.muted)
             }
             is CalculatorEvaluation.Invalid -> {
-                val msg = context.getString(
-                    if (language == KeyboardLanguage.BENGALI) R.string.calc_error else R.string.calc_error_en
-                )
-                resultView.visibility = View.VISIBLE
-                resultView.isClickable = false
-                resultView.text = msg
-                resultView.setTextColor(Color.parseColor("#F87171"))
-                resultView.typeface = fontManager.resolveTypeface(msg, role, 600)
-                resultView.background = roundedDrawable(colors.contextBg, 7)
+                if (numericEvaluationHighlighted) {
+                    val msg = context.getString(
+                        if (numericLanguage == KeyboardLanguage.BENGALI) R.string.calc_error else R.string.calc_error_en
+                    )
+                    liveResultView.visibility = View.VISIBLE
+                    liveResultView.text = msg
+                    liveResultView.setTextColor(Color.parseColor("#F87171"))
+                    liveResultView.typeface = fontManager.resolveTypeface(msg, role, 600)
+                    liveResultView.background = roundedDrawable(colors.specialBg, 6)
+                } else {
+                    liveResultView.visibility = View.GONE
+                    liveResultView.text = ""
+                }
+                insertBtn.isEnabled = false
+                insertBtn.isClickable = false
+                insertBtn.alpha = 0.35f
+                insertBtn.background = roundedDrawable(colors.contextBg, 7)
+                insertIcon.setColorFilter(colors.muted)
             }
+            is CalculatorEvaluation.Empty,
+            is CalculatorEvaluation.PlainNumber,
             is CalculatorEvaluation.Incomplete -> {
-                resultView.visibility = View.VISIBLE
-                resultView.isClickable = false
-                resultView.text = "…"
-                resultView.setTextColor(colors.muted)
-                resultView.typeface = fontManager.resolveTypeface("…", KeyFontRole.ENGLISH, 500)
-                resultView.background = roundedDrawable(colors.contextBg, 7)
-            }
-            is CalculatorEvaluation.Empty -> {
-                resultView.visibility = View.GONE
-                resultView.isClickable = false
-                resultView.text = ""
+                liveResultView.visibility = View.GONE
+                liveResultView.text = ""
+                insertBtn.isEnabled = false
+                insertBtn.isClickable = false
+                insertBtn.alpha = 0.35f
+                insertBtn.background = roundedDrawable(colors.contextBg, 7)
+                insertIcon.setColorFilter(colors.muted)
             }
         }
 
-        if (scrollToCursor && scrollView != null) {
+        if (scrollToEnd && scrollView != null) {
             scrollView.post {
                 val svWidth = scrollView.width
                 if (svWidth <= 0) return@post
                 if (expr.isEmpty()) {
                     scrollView.scrollTo(0, 0)
-                    return@post
-                }
-                val maxScroll = (exprView.width - svWidth).coerceAtLeast(0)
-                val safeIdx = calculatorSession.cursorIndex.coerceIn(0, expr.length)
-                if (safeIdx >= expr.length) {
-                    scrollView.scrollTo(maxScroll, 0)
                 } else {
-                    val layout = exprView.layout ?: return@post
-                    val cursorX = layout.getPrimaryHorizontal(safeIdx).toInt() + exprView.paddingStart
-                    val margin = dp(18)
-                    val curX = scrollView.scrollX
-                    if (cursorX < curX + margin) {
-                        scrollView.scrollTo((cursorX - margin).coerceIn(0, maxScroll), 0)
-                    } else if (cursorX > curX + svWidth - margin) {
-                        scrollView.scrollTo((cursorX - svWidth + margin).coerceIn(0, maxScroll), 0)
-                    }
+                    val maxScroll = (exprView.width - svWidth).coerceAtLeast(0)
+                    scrollView.scrollTo(maxScroll, 0)
                 }
             }
         }
@@ -1114,7 +1135,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     private data class ToolbarActionItem(
         val id: ToolbarHighlight,
-        val iconRes: Int,
+        val iconRes: Int? = null,
+        val labelText: String? = null,
+        val labelFontRole: KeyFontRole = KeyFontRole.ENGLISH,
         val contentDescription: String,
         val isActive: Boolean,
         val isMic: Boolean = false,
@@ -1139,6 +1162,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val darkActive = isDarkThemeActive()
         val themeIcon = if (darkActive) R.drawable.ic_sun else R.drawable.ic_moon
         val activeHighlight = resolveToolbarHighlight()
+        val numberBtnLabel = if (language == KeyboardLanguage.BENGALI) "১২৩" else "123"
+        val numberBtnRole = if (language == KeyboardLanguage.BENGALI) KeyFontRole.BENGALI else KeyFontRole.ENGLISH
 
         val actions = buildList {
             add(
@@ -1213,16 +1238,20 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             add(
                 ToolbarActionItem(
                     id = ToolbarHighlight.NUMBER,
-                    iconRes = R.drawable.ic_number_pad,
+                    labelText = numberBtnLabel,
+                    labelFontRole = numberBtnRole,
                     contentDescription = context.getString(R.string.toolbar_number),
                     isActive = activeHighlight == ToolbarHighlight.NUMBER
                 ) {
                     cancelVoiceIfActive()
                     isEditingSelectActive = false
-                    displayMode = if (displayMode == DisplayPanelMode.NUMBER) {
-                        DisplayPanelMode.NORMAL
+                    val openingNumeric = displayMode != DisplayPanelMode.NUMBER
+                    if (openingNumeric) {
+                        numericLanguage = language
+                        numericEvaluationHighlighted = false
+                        displayMode = DisplayPanelMode.NUMBER
                     } else {
-                        DisplayPanelMode.NUMBER
+                        displayMode = DisplayPanelMode.NORMAL
                     }
                     activeSymbolCategory = SymbolCategory.GENERAL
                     generalSymbolGridMode = false
@@ -1230,6 +1259,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     animateSymbolTabScroll = false
                     symbolTabScrollView = null
                     render()
+                    if (openingNumeric) {
+                        listener?.onNumericPanelOpened()
+                    }
                 }
             )
             if (!isClipboardHiddenInPassword()) {
@@ -1307,11 +1339,25 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     item.onClick()
                 }
             }
-            val iv = ImageView(context).apply {
-                setImageResource(item.iconRes)
-                setColorFilter(iconTint)
+            val label = item.labelText
+            if (label != null) {
+                val tv = TextView(context).apply {
+                    text = label
+                    setTextColor(iconTint)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    typeface = fontManager.resolveTypeface(label, item.labelFontRole, 700)
+                    gravity = Gravity.CENTER
+                    maxLines = 1
+                    includeFontPadding = item.labelFontRole == KeyFontRole.BENGALI
+                }
+                btn.addView(tv, FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+            } else if (item.iconRes != null) {
+                val iv = ImageView(context).apply {
+                    setImageResource(item.iconRes)
+                    setColorFilter(iconTint)
+                }
+                btn.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
             }
-            btn.addView(iv, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
             toolbarContainer.addView(
                 btn,
                 LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
@@ -1364,16 +1410,19 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private fun renderNumberKeyboard(colors: ResolvedThemePalette) {
         val root = LinearLayout(context).apply { orientation = VERTICAL }
         val spacingPx = dp(settings.keySpacingDp)
-        val digitRole = if (language == KeyboardLanguage.BENGALI) KeyFontRole.BENGALI else KeyFontRole.ENGLISH
-        val digitSizeSp = if (language == KeyboardLanguage.BENGALI) {
+        val digitRole = if (numericLanguage == KeyboardLanguage.BENGALI) {
+            KeyFontRole.BENGALI
+        } else {
+            KeyFontRole.ENGLISH
+        }
+        val digitSizeSp = if (numericLanguage == KeyboardLanguage.BENGALI) {
             settings.bengaliFontSizeSp.toFloat().coerceAtMost(20f)
         } else {
             settings.englishFontSizeSp.toFloat().coerceAtMost(20f)
         }
 
         fun digitLabel(enDigit: Int): String {
-            return if (language == KeyboardLanguage.BENGALI) {
-                // BENGALI_DIGITS is 1..9,0 -> indices 0..9
+            return if (numericLanguage == KeyboardLanguage.BENGALI) {
                 val idx = if (enDigit == 0) 9 else enDigit - 1
                 ProbhatBanglaLayout.BENGALI_DIGITS[idx]
             } else {
@@ -1381,10 +1430,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             }
         }
 
-        fun appendToCalc(rawToken: String) {
+        fun sendNumericToken(token: String) {
             cancelVoiceIfActive()
-            calculatorSession.insertAtCursor(rawToken)
-            updateCalculatorContextRow(resolveColors(), scrollToCursor = true)
+            numericEvaluationHighlighted = false
+            listener?.onNumericKeyInput(token)
         }
 
         fun buildNumberDigitKey(enDigit: Int): View {
@@ -1400,7 +1449,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 comboPopupOptions = emptyList(),
                 textSizeOverrideSp = digitSizeSp,
                 enablePreviewBubble = true,
-                onTap = { appendToCalc(label) }
+                onTap = { sendNumericToken(label) }
             )
         }
 
@@ -1422,9 +1471,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             )
         }
 
-        // Row 1: Dedicated Bracket Row: ( ) [ ] { }
+        // Row 1 (6 Bracket Keys): { | } | [ | ] | ( | )
         val bracketRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
-        val brackets = listOf("(", ")", "[", "]", "{", "}")
+        val brackets = listOf("{", "}", "[", "]", "(", ")")
         brackets.forEachIndexed { idx, bracket ->
             bracketRow.addView(
                 buildTextKey(
@@ -1438,7 +1487,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     comboPopupOptions = emptyList(),
                     textSizeOverrideSp = 15.5f,
                     enablePreviewBubble = true,
-                    onTap = { appendToCalc(bracket) }
+                    onTap = { sendNumericToken(bracket) }
                 ),
                 LayoutParams(0, LayoutParams.MATCH_PARENT, 1f).apply {
                     if (idx < brackets.lastIndex) marginEnd = spacingPx
@@ -1449,50 +1498,62 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             bottomMargin = spacingPx
         })
 
-        // Core 4x4 numeric + operator grid alongside right-side math/utility column (%, =, Lang, Enter)
+        // Rows 2-4 (5 Keys each):
+        // Row 2: + | 1 | 2 | 3 | %
+        // Row 3: − | 4 | 5 | 6 | =
+        // Row 4: × | 7 | 8 | 9 | 🌐
         val rowSpecs = listOf(
-            Triple(listOf(1, 2, 3), "+", "%"),
-            Triple(listOf(4, 5, 6), "−", "="),
-            Triple(listOf(7, 8, 9), "×", "LANG")
+            Triple("+", listOf(1, 2, 3), "%"),
+            Triple("−", listOf(4, 5, 6), "="),
+            Triple("×", listOf(7, 8, 9), "LANG")
         )
 
-        rowSpecs.forEach { (digits, opLabel, utilityKey) ->
+        rowSpecs.forEach { (leftOp, digits, rightKey) ->
             val row = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+            row.addView(
+                buildCalcOpKey(leftOp) { sendNumericToken(leftOp) },
+                LayoutParams(0, LayoutParams.MATCH_PARENT, 0.95f).apply { marginEnd = spacingPx }
+            )
             digits.forEach { d ->
                 row.addView(
                     buildNumberDigitKey(d),
                     LayoutParams(0, LayoutParams.MATCH_PARENT, 1.15f).apply { marginEnd = spacingPx }
                 )
             }
-            row.addView(
-                buildCalcOpKey(opLabel) { appendToCalc(opLabel) },
-                LayoutParams(0, LayoutParams.MATCH_PARENT, 1.0f).apply { marginEnd = spacingPx }
-            )
-            val rightView = when (utilityKey) {
-                "%" -> buildCalcOpKey("%") { appendToCalc("%") }
+            val rightView = when (rightKey) {
+                "%" -> buildCalcOpKey("%") { sendNumericToken("%") }
                 "=" -> buildCalcOpKey("=", isAccentAction = true) {
                     cancelVoiceIfActive()
-                    val eval = calculatorSession.evaluate()
-                    if (eval is CalculatorEvaluation.Valid) {
-                        calculatorSession.acceptResult(eval.formattedResult, markCommitted = true)
-                        updateCalculatorContextRow(resolveColors(), scrollToCursor = true)
-                    }
+                    numericEvaluationHighlighted = true
+                    updateCalculatorContextRow(resolveColors(), scrollToEnd = false)
                 }
                 else -> buildIconKey(
                     iconRes = R.drawable.ic_language,
                     iconTint = colors.specialKeyText,
                     bgColor = colors.specialBg,
                     colors = colors,
-                    contentDescription = "Switch Language",
-                    onTap = { switchLanguage(1) }
+                    contentDescription = "Numeric Language Switch",
+                    onTap = {
+                        cancelVoiceIfActive()
+                        numericLanguage = if (numericLanguage == KeyboardLanguage.BENGALI) {
+                            KeyboardLanguage.ENGLISH
+                        } else {
+                            KeyboardLanguage.BENGALI
+                        }
+                        render()
+                    }
                 )
             }
             row.addView(rightView, LayoutParams(0, LayoutParams.MATCH_PARENT, 0.95f))
             root.addView(row, weightedRowParams(spacingPx))
         }
 
-        // Bottom Row: . | 0 | Backspace | ÷ | Enter
+        // Row 5 (5 Keys): ÷ | . | 0 | ⌫ | ↵
         val bottomRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
+        bottomRow.addView(
+            buildCalcOpKey("÷") { sendNumericToken("÷") },
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 0.95f).apply { marginEnd = spacingPx }
+        )
         bottomRow.addView(
             buildTextKey(
                 label = ".",
@@ -1505,7 +1566,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 comboPopupOptions = emptyList(),
                 textSizeOverrideSp = 20f,
                 enablePreviewBubble = true,
-                onTap = { appendToCalc(".") }
+                onTap = { sendNumericToken(".") }
             ),
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.15f).apply { marginEnd = spacingPx }
         )
@@ -1524,19 +1585,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 isDeleteSound = true,
                 onTap = {
                     cancelVoiceIfActive()
-                    if (calculatorSession.expression.isNotEmpty()) {
-                        calculatorSession.backspaceAtCursor()
-                        updateCalculatorContextRow(resolveColors(), scrollToCursor = true)
-                    } else {
-                        listener?.onBackspace()
-                    }
+                    numericEvaluationHighlighted = false
+                    listener?.onNumericBackspace()
                 }
             ),
             LayoutParams(0, LayoutParams.MATCH_PARENT, 1.15f).apply { marginEnd = spacingPx }
-        )
-        bottomRow.addView(
-            buildCalcOpKey("÷") { appendToCalc("÷") },
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 1.0f).apply { marginEnd = spacingPx }
         )
         bottomRow.addView(
             buildEnterKey(colors),
@@ -2138,12 +2191,6 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             gravity = Gravity.CENTER_VERTICAL
         }
         bottomBar.addView(
-            View(context),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 2.9f).apply {
-                marginEnd = spacingPx
-            }
-        )
-        bottomBar.addView(
             buildSpaceKey(
                 label = if (language == KeyboardLanguage.BENGALI) "প্রভাতফেরী" else "English",
                 colors = colors,
@@ -2152,7 +2199,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     if (settings.spaceSwipeLanguageSwitch) switchLanguage(1)
                 }
             ),
-            LayoutParams(0, LayoutParams.MATCH_PARENT, 2.4f).apply {
+            LayoutParams(0, LayoutParams.MATCH_PARENT, 5.3f).apply {
                 marginEnd = spacingPx
             }
         )
@@ -4174,77 +4221,5 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             value.toFloat(),
             resources.displayMetrics
         ).toInt()
-    }
-
-    /**
-     * Single-line expression display inside Context Row supporting exact tap-to-cursor placement,
-     * custom accent cursor rendering, and touch-scroll co-existence inside HorizontalScrollView.
-     */
-    private inner class CalculatorExpressionTextView(context: Context) : TextView(context) {
-        var cursorIndex: Int = 0
-            set(value) {
-                field = value
-                invalidate()
-            }
-        var showCursor: Boolean = true
-            set(value) {
-                field = value
-                invalidate()
-            }
-        var cursorColor: Int = Color.CYAN
-            set(value) {
-                field = value
-                cursorPaint.color = value
-                invalidate()
-            }
-        var onCursorTapped: ((Int) -> Unit)? = null
-
-        private val cursorPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            strokeWidth = dp(2).toFloat().coerceAtLeast(2f)
-            color = cursorColor
-        }
-        private val tapSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat()
-        private var downX = 0f
-        private var downY = 0f
-        private var moved = false
-
-        override fun onTouchEvent(event: MotionEvent): Boolean {
-            when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = event.x
-                    downY = event.y
-                    moved = false
-                    return true
-                }
-                MotionEvent.ACTION_MOVE -> {
-                    if (abs(event.x - downX) > tapSlop || abs(event.y - downY) > tapSlop) {
-                        moved = true
-                    }
-                    return true
-                }
-                MotionEvent.ACTION_UP -> {
-                    if (!moved && layout != null) {
-                        val contentX = (event.x - totalPaddingLeft + scrollX).coerceAtLeast(0f)
-                        val offset = layout.getOffsetForHorizontal(0, contentX)
-                            .coerceIn(0, text.length)
-                        onCursorTapped?.invoke(offset)
-                    }
-                    return true
-                }
-            }
-            return super.onTouchEvent(event)
-        }
-
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val textLayout = layout ?: return
-            if (!showCursor) return
-            val safeIdx = cursorIndex.coerceIn(0, text.length)
-            val x = totalPaddingLeft + textLayout.getPrimaryHorizontal(safeIdx)
-            val lineTop = totalPaddingTop + textLayout.getLineTop(0).toFloat() + dp(3)
-            val lineBottom = (totalPaddingTop + textLayout.getLineBottom(0).toFloat() - dp(3))
-                .coerceAtLeast(lineTop + dp(10))
-            canvas.drawLine(x, lineTop, x, lineBottom, cursorPaint)
-        }
     }
 }
