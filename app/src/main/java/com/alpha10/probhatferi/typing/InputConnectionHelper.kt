@@ -31,7 +31,9 @@ class InputConnectionHelper {
         val imeAction: Int = EditorInfo.IME_ACTION_NONE,
         val customActionId: Int = 0,
         val hasEnterAction: Boolean = false,
-        val smartEnter: SmartEnterResolution = SmartEnterResolution()
+        val smartEnter: SmartEnterResolution = SmartEnterResolution(),
+        val inputType: Int = 0,
+        val isTechnicalOrCodeField: Boolean = false
     ) {
         val isSensitive: Boolean
             get() = isPassword || isNumberOrPhone || isEmailOrUrl || noPersonalizedLearning || isOtpPinOrCard
@@ -44,6 +46,16 @@ class InputConnectionHelper {
 
         fun resolveSmartEnter(smartEnterEnabled: Boolean): SmartEnterResolution {
             return if (smartEnterEnabled) smartEnter else SmartEnterResolution()
+        }
+
+        fun toDotEditorContext(): DotEditorContext {
+            return DotEditorContext(
+                inputType = inputType,
+                isEmailOrUrl = isEmailOrUrl,
+                isPassword = isPassword,
+                isNumberOrPhone = isNumberOrPhone,
+                isTechnicalOrCodeField = isTechnicalOrCodeField
+            )
         }
     }
 
@@ -59,14 +71,19 @@ class InputConnectionHelper {
 
     private var lastCaseCycleKey: String? = null
     private var lastCaseMode: Int = -1
-    private var suppressSmartSpaceAfterBackspace = false
+    private var suppressedBackspacePrefix: String? = null
     private var selectionAnchor: Int = -1
     private var selectionFocus: Int = -1
     private var preferredVerticalColumn: Int = -1
 
     fun resetSessionState() {
-        suppressSmartSpaceAfterBackspace = false
+        suppressedBackspacePrefix = null
         clearSelectionAnchor()
+    }
+
+    private fun isSmartSpaceSuppressedAfterBackspace(before: CharSequence?): Boolean {
+        val prefix = suppressedBackspacePrefix ?: return false
+        return !before.isNullOrEmpty() && before.endsWith(prefix)
     }
 
     fun clearSelectionAnchor() {
@@ -131,6 +148,7 @@ class InputConnectionHelper {
         }.lowercase(Locale.US)
 
         val isOtpPinOrCard = containsSensitiveFieldHint(hintBlob)
+        val isTechnicalOrCode = containsTechnicalFieldHint(hintBlob, info.packageName)
 
         return EditorProfile(
             isPassword = isPassword,
@@ -142,7 +160,9 @@ class InputConnectionHelper {
             imeAction = action,
             customActionId = info.actionId,
             hasEnterAction = smartEnter.executesEditorAction,
-            smartEnter = smartEnter
+            smartEnter = smartEnter,
+            inputType = inputType,
+            isTechnicalOrCodeField = isTechnicalOrCode
         )
     }
 
@@ -177,13 +197,15 @@ class InputConnectionHelper {
             imeAction = action,
             customActionId = snapshot.actionId,
             hasEnterAction = smartEnter.executesEditorAction,
-            smartEnter = smartEnter
+            smartEnter = smartEnter,
+            inputType = inputType,
+            isTechnicalOrCodeField = false
         )
     }
 
     fun commitText(ic: InputConnection?, text: String): Boolean {
         if (ic == null || text.isEmpty()) return false
-        suppressSmartSpaceAfterBackspace = false
+        suppressedBackspacePrefix = null
         return runCatching {
             ic.commitText(text, 1)
         }.getOrDefault(false)
@@ -227,7 +249,7 @@ class InputConnectionHelper {
         return runCatching {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
-                suppressSmartSpaceAfterBackspace = false
+                suppressedBackspacePrefix = null
                 val normalized = if (settings.smartSpaceClearEnabled) {
                     cleanInterWordSpaces(text)
                 } else {
@@ -236,11 +258,11 @@ class InputConnectionHelper {
                 return@runCatching ic.commitText(normalized, 1)
             }
 
-            val before = ic.getTextBeforeCursor(24, 0)
+            val before = ic.getTextBeforeCursor(128, 0)
 
             // 1. Smart Punctuation: strip trailing space before punctuation
             if (allowSmart && settings.smartPunctuationEnabled && text in PUNCTUATION_ATTACH_SET) {
-                suppressSmartSpaceAfterBackspace = false
+                suppressedBackspacePrefix = null
                 val stripCount = computeTrailingSpaceStripCount(before, text)
                 return@runCatching if (stripCount > 0) {
                     ic.beginBatchEdit()
@@ -255,7 +277,7 @@ class InputConnectionHelper {
 
             // 2. Handle Space key with Smart Space Clear
             if (text == " ") {
-                suppressSmartSpaceAfterBackspace = false
+                suppressedBackspacePrefix = null
                 if (allowSmart && settings.smartSpaceClearEnabled) {
                     val action = evaluateInterWordSpaceOnSpaceKey(before)
                     when (action) {
@@ -286,13 +308,28 @@ class InputConnectionHelper {
             }
 
             // 4. Smart Space: lazily insert a single space after punctuation right as next word starts
+            val afterForDot = if (allowSmart &&
+                settings.smartSpaceEnabled &&
+                !before.isNullOrEmpty() &&
+                before[before.length - 1] == '.'
+            ) {
+                ic.getTextAfterCursor(32, 0)
+            } else {
+                null
+            }
+            val suppressedAfterBackspace = isSmartSpaceSuppressedAfterBackspace(before)
             val prependSmartSpace = allowSmart &&
                 settings.smartSpaceEnabled &&
-                !suppressSmartSpaceAfterBackspace &&
+                !suppressedAfterBackspace &&
                 extraSpacesToDelete == 0 &&
-                shouldInsertSmartSpaceBefore(before, cleanedText)
+                shouldInsertSmartSpaceBefore(
+                    before = before,
+                    nextText = cleanedText,
+                    after = afterForDot,
+                    editorContext = profile.toDotEditorContext()
+                )
 
-            suppressSmartSpaceAfterBackspace = false
+            suppressedBackspacePrefix = null
 
             if (extraSpacesToDelete > 0) {
                 ic.beginBatchEdit()
@@ -330,23 +367,38 @@ class InputConnectionHelper {
         return runCatching {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
-                suppressSmartSpaceAfterBackspace = false
+                suppressedBackspacePrefix = null
                 return@runCatching ic.commitText(text, 1)
             }
 
-            val before = ic.getTextBeforeCursor(24, 0)
+            val before = ic.getTextBeforeCursor(128, 0)
             val extraSpacesToDelete = if (allowSmart && settings.smartSpaceClearEnabled) {
                 computeSmartSpaceClearBeforeCursor(before, text)
             } else {
                 0
             }
+            val afterForDot = if (allowSmart &&
+                settings.smartSpaceEnabled &&
+                !before.isNullOrEmpty() &&
+                before[before.length - 1] == '.'
+            ) {
+                ic.getTextAfterCursor(32, 0)
+            } else {
+                null
+            }
+            val suppressedAfterBackspace = isSmartSpaceSuppressedAfterBackspace(before)
             val prependSmartSpace = allowSmart &&
                 settings.smartSpaceEnabled &&
-                !suppressSmartSpaceAfterBackspace &&
+                !suppressedAfterBackspace &&
                 extraSpacesToDelete == 0 &&
-                shouldInsertSmartSpaceBefore(before, text)
+                shouldInsertSmartSpaceBefore(
+                    before = before,
+                    nextText = text,
+                    after = afterForDot,
+                    editorContext = profile.toDotEditorContext()
+                )
 
-            suppressSmartSpaceAfterBackspace = false
+            suppressedBackspacePrefix = null
 
             val effectiveBefore = when {
                 prependSmartSpace -> " "
@@ -390,15 +442,15 @@ class InputConnectionHelper {
 
         return runCatching {
             val selected = ic.getSelectedText(0)?.toString().orEmpty()
-            val after = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
-            val before = ic.getTextBeforeCursor(16, 0)?.toString().orEmpty()
+            val after = ic.getTextAfterCursor(32, 0)?.toString().orEmpty()
+            val before = ic.getTextBeforeCursor(128, 0)?.toString().orEmpty()
 
-            if (settings.typeOverEnabled && selected.isEmpty() && symbol in closeSet && after == symbol) {
+            if (settings.typeOverEnabled && selected.isEmpty() && symbol in closeSet && after.startsWith(symbol)) {
                 val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
                 if (extracted != null) {
                     val nextPos = extracted.selectionStart + 1
                     if (ic.setSelection(nextPos, nextPos)) {
-                        suppressSmartSpaceAfterBackspace = false
+                        suppressedBackspacePrefix = null
                         return@runCatching true
                     }
                 }
@@ -413,9 +465,14 @@ class InputConnectionHelper {
                     return@runCatching commitSmartText(ic, symbol, settings, profile)
                 }
                 val needsSpace = settings.smartSpaceEnabled &&
-                    !suppressSmartSpaceAfterBackspace &&
-                    shouldInsertSmartSpaceBefore(before, symbol)
-                suppressSmartSpaceAfterBackspace = false
+                    !isSmartSpaceSuppressedAfterBackspace(before) &&
+                    shouldInsertSmartSpaceBefore(
+                        before = before,
+                        nextText = symbol,
+                        after = after,
+                        editorContext = profile.toDotEditorContext()
+                    )
+                suppressedBackspacePrefix = null
                 return@runCatching commitPair(
                     ic = ic,
                     open = if (needsSpace) " $symbol" else symbol,
@@ -437,7 +494,7 @@ class InputConnectionHelper {
         isSensitiveField: Boolean
     ): Boolean {
         if (ic == null) return false
-        suppressSmartSpaceAfterBackspace = false
+        suppressedBackspacePrefix = null
         if (isSensitiveField) {
             return commitText(ic, open)
         }
@@ -640,7 +697,7 @@ class InputConnectionHelper {
         return runCatching {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
-                suppressSmartSpaceAfterBackspace = false
+                suppressedBackspacePrefix = null
                 ic.commitText("", 1)
                 return@runCatching true
             }
@@ -650,17 +707,21 @@ class InputConnectionHelper {
                 val afterChar = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
                 if (beforeChar.isNotEmpty() && openPairs[beforeChar] == afterChar) {
                     if (ic.deleteSurroundingText(1, 1)) {
-                        suppressSmartSpaceAfterBackspace = false
+                        suppressedBackspacePrefix = null
                         return@runCatching true
                     }
                 }
             }
 
-            val before = ic.getTextBeforeCursor(8, 0)
-            suppressSmartSpaceAfterBackspace = if (!before.isNullOrEmpty() && before.length >= 2) {
-                before.last() == ' ' && before[before.length - 2] in SMART_SPACE_TRIGGER_CHARS
+            val before = ic.getTextBeforeCursor(32, 0)
+            suppressedBackspacePrefix = if (!before.isNullOrEmpty() &&
+                before.length >= 2 &&
+                before[before.length - 1] == ' ' &&
+                before[before.length - 2] in SMART_SPACE_TRIGGER_CHARS
+            ) {
+                before.subSequence(0, before.length - 1).toString()
             } else {
-                false
+                null
             }
             val deleteCount = UnicodeComposer.backspaceDeleteLength(before, language)
             if (deleteCount > 0) {
@@ -1129,10 +1190,41 @@ class InputConnectionHelper {
 
         private val SENSITIVE_WORD_REGEX = Regex("\\b(pin|otp|cvv|cvc|ssn|nid)\\b")
 
+        private val TECHNICAL_FIELD_PHRASES = listOf(
+            "file name", "file path", "ip address", "server address", "source code",
+            "command line", "package name"
+        )
+
+        private val TECHNICAL_FIELD_WORD_REGEX = Regex(
+            "\\b(url|uri|website|domain|hostname|host|filename|filepath|terminal|shell|command|regex|json|xml|html|css|sql|ipv4|endpoint|package)\\b"
+        )
+
+        private val TECHNICAL_EDITOR_PACKAGES = setOf(
+            "com.termux",
+            "com.termux.nightly",
+            "jackpal.androidterm",
+            "com.foxdebug.acode",
+            "com.foxdebug.acodefree",
+            "io.spck",
+            "com.spck"
+        )
+
         fun containsSensitiveFieldHint(lowercaseHintBlob: String): Boolean {
             if (lowercaseHintBlob.isBlank()) return false
             if (SENSITIVE_FIELD_KEYWORDS.any { lowercaseHintBlob.contains(it) }) return true
             return SENSITIVE_WORD_REGEX.containsMatchIn(lowercaseHintBlob)
+        }
+
+        fun containsTechnicalFieldHint(
+            lowercaseHintBlob: String,
+            packageName: String? = null
+        ): Boolean {
+            if (!packageName.isNullOrBlank() && packageName.lowercase(Locale.US) in TECHNICAL_EDITOR_PACKAGES) {
+                return true
+            }
+            if (lowercaseHintBlob.isBlank()) return false
+            if (TECHNICAL_FIELD_PHRASES.any { lowercaseHintBlob.contains(it) }) return true
+            return TECHNICAL_FIELD_WORD_REGEX.containsMatchIn(lowercaseHintBlob)
         }
 
         val PUNCTUATION_ATTACH_SET: Set<String> = setOf(
@@ -1164,10 +1256,16 @@ class InputConnectionHelper {
         /**
          * Determines whether a single space should be automatically inserted right after
          * punctuation when the user types the first character of the next word.
-         * Never inserts immediately on punctuation itself and preserves decimals (3.14),
-         * time (10:30), grouped numbers (1,000), and URL prefixes (www. / http://).
+         * Delegates dot ('.') handling to the Context-Aware Dot Detection System while
+         * keeping all non-dot punctuation rules (।, ॥, ,, ?, !, ;, :, …) unchanged.
          */
-        fun shouldInsertSmartSpaceBefore(before: CharSequence?, nextText: String): Boolean {
+        @JvmOverloads
+        fun shouldInsertSmartSpaceBefore(
+            before: CharSequence?,
+            nextText: String,
+            after: CharSequence? = null,
+            editorContext: DotEditorContext? = null
+        ): Boolean {
             if (before.isNullOrEmpty() || nextText.isEmpty()) return false
             val firstNext = nextText[0]
             if (firstNext == ' ' || firstNext == '\u00A0' || firstNext == '\n' || firstNext == '\r' || firstNext == '\t') {
@@ -1181,8 +1279,17 @@ class InputConnectionHelper {
                 return false
             }
 
+            if (lastBefore == '.') {
+                return SmartSpaceDotDetector.shouldInsertSpaceAfterDot(
+                    before = before,
+                    nextText = nextText,
+                    after = after,
+                    editorContext = editorContext
+                )
+            }
+
             val prevBeforePunct = if (before.length >= 2) before[before.length - 2] else null
-            if ((lastBefore == '.' || lastBefore == ':' || lastBefore == ',') &&
+            if ((lastBefore == ':' || lastBefore == ',') &&
                 prevBeforePunct != null &&
                 isAnyDigit(prevBeforePunct) &&
                 isAnyDigit(firstNext)
@@ -1190,7 +1297,7 @@ class InputConnectionHelper {
                 return false
             }
 
-            if (lastBefore == '.' || lastBefore == ':') {
+            if (lastBefore == ':') {
                 val tokenStart = run {
                     var i = before.length - 2
                     while (i >= 0 && !before[i].isWhitespace()) i--
