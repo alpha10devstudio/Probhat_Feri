@@ -3,12 +3,19 @@ package com.alpha10.probhatferi.typing
 import android.text.InputType
 import java.util.Locale
 
+enum class SmartSpaceDecision {
+    ALLOW_SPACE,
+    BLOCK_SPACE,
+    PENDING
+}
+
 data class DotEditorContext(
     val inputType: Int = 0,
     val isEmailOrUrl: Boolean = false,
     val isPassword: Boolean = false,
     val isNumberOrPhone: Boolean = false,
-    val isTechnicalOrCodeField: Boolean = false
+    val isTechnicalOrCodeField: Boolean = false,
+    val packageName: String? = null
 ) {
     fun shouldSuppressDotSmartSpace(): Boolean {
         if (isEmailOrUrl || isPassword || isNumberOrPhone || isTechnicalOrCodeField) {
@@ -32,30 +39,15 @@ data class DotEditorContext(
 }
 
 /**
- * Lightweight, real-time, whole-token Context-Aware Dot Detection System for Smart Space.
- *
- * A dot ('.') is never treated as a sentence terminator solely because it is a dot.
- * Instead, detection inspects the surrounding token before and after the cursor, incremental
- * typing state, cursor position, and editor input context using the priority order:
- * 1. Explicit editor context & InputType (URI, Email, Password, Number, Code/Technical)
- * 2. URL, Domain & Email patterns
- * 3. File Name & Extension patterns (known + multi-dot + stem heuristics)
- * 4. IP Address & Numeric / Decimal / Version patterns
- * 5. Programming & Technical expressions
- * 6. Normal sentence punctuation (capitalized English start / non-ASCII script / opening pair)
- * 7. Conservative fallback for ambiguous lowercase tokens (e.g. hello.world, file.unknown)
+ * Centralized Smart Space configuration lists kept separate from detection logic
+ * for maintainability and fast O(1) HashSet lookups.
  */
-object SmartSpaceDotDetector {
+object SmartSpaceConfig {
 
-    private val TOKEN_BOUNDARY_CHARS: Set<Char> = setOf(
-        '(', ')', '[', ']', '{', '}', '<', '>',
-        '"', '\'', '`', ',', ';', '!', '?', '।', '॥',
-        '«', '»', '“', '”', '‘', '’', '\u00A0'
-    )
+    const val USER_EXCEPTION_BACKSPACE_THRESHOLD = 2
+    private const val MAX_USER_EXCEPTIONS = 64
 
-    private val OPENING_BRACKET_CHARS: Set<Char> = setOf('(', '[', '{')
-
-    private val KNOWN_TLDS: Set<String> = hashSetOf(
+    val DOMAIN_TLDS: Set<String> = hashSetOf(
         // Generic & tech TLDs
         "com", "org", "net", "edu", "gov", "mil", "int",
         "io", "ai", "dev", "app", "co", "me", "tv", "cc",
@@ -73,10 +65,10 @@ object SmartSpaceDotDetector {
         "vn", "ph", "ae", "sa", "qa", "kw", "br", "mx", "ar",
         "cl", "za", "ng", "ke", "eg", "il", "ie", "pt", "gr",
         "cz", "ro", "hu", "sk", "bg", "hr", "si", "lt", "lv",
-        "ee", "is", "to", "so", "do", "is", "ac", "edu"
+        "ee", "is", "to", "so", "do", "ac"
     )
 
-    private val KNOWN_EXTENSIONS: Set<String> = hashSetOf(
+    val FILE_EXTENSIONS: Set<String> = hashSetOf(
         // Web & frontend
         "html", "htm", "xhtml", "css", "scss", "sass", "less", "styl",
         "js", "jsx", "mjs", "cjs", "ts", "tsx", "vue", "svelte", "astro",
@@ -111,7 +103,25 @@ object SmartSpaceDotDetector {
         "bak", "tmp", "swp", "patch", "diff", "pem", "crt", "key", "pub"
     )
 
-    private val PROGRAMMING_RECEIVERS: Set<String> = hashSetOf(
+    val BENGALI_TITLE_ABBREVIATIONS: Set<String> = hashSetOf(
+        "ড", "ডা", "মো", "মুহ", "প্রফ", "অধ্যা", "ইঞ্জি", "মাও", "হাজি"
+    )
+
+    val ENGLISH_TITLE_ABBREVIATIONS: Set<String> = hashSetOf(
+        "dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "rev", "gen", "col", "lt", "capt"
+    )
+
+    val MULTI_DOT_ABBREVIATIONS: Set<String> = hashSetOf(
+        "e.g", "i.e", "a.m", "p.m", "u.s", "u.k", "u.s.a", "ph.d", "etc", "vs"
+    )
+
+    val CORE_CODE_RECEIVERS: Set<String> = hashSetOf(
+        "console", "document", "window", "math", "system", "process", "runtime",
+        "object", "array", "json", "promise", "navigator", "location", "localstorage",
+        "sessionstorage", "editorinfo", "buildconfig", "intent", "bundle", "settings"
+    )
+
+    val PROGRAMMING_RECEIVERS: Set<String> = hashSetOf(
         "this", "self", "super", "window", "document", "console", "math",
         "object", "array", "string", "number", "boolean", "json", "promise",
         "system", "process", "runtime", "intent", "bundle", "context",
@@ -122,7 +132,7 @@ object SmartSpaceDotDetector {
         "sessionstorage", "logger", "log", "reflect", "collections", "arrays"
     )
 
-    private val CAPITALIZED_CLASS_RECEIVERS: Set<String> = hashSetOf(
+    val CAPITALIZED_CLASS_RECEIVERS: Set<String> = hashSetOf(
         "Window", "Document", "Console", "Math", "Object", "Array",
         "String", "Number", "Boolean", "JSON", "Promise", "System",
         "Process", "Runtime", "Intent", "Bundle", "Context", "EditorInfo",
@@ -130,14 +140,122 @@ object SmartSpaceDotDetector {
         "File", "Files", "Reflect", "Collections", "Arrays", "Environment"
     )
 
+    val HARD_PROGRAMMING_KEYWORDS: Set<String> = hashSetOf(
+        "const", "let", "var", "function", "def", "async", "await",
+        "typeof", "instanceof", "namespace", "implements", "extends",
+        "struct", "enum", "elif", "endif", "endforeach", "println", "printf"
+    )
+
+    val SOFT_PROGRAMMING_KEYWORDS: Set<String> = hashSetOf(
+        "return", "class", "import", "export", "public", "private",
+        "protected", "static", "void", "final", "override", "interface",
+        "echo", "print", "if", "else", "for", "while", "switch", "case",
+        "break", "continue", "try", "catch", "throw", "new", "this",
+        "self", "super", "true", "false", "null", "none"
+    )
+
+    /**
+     * Verified Android package names of known code/text editors and terminals.
+     */
+    val VERIFIED_ANDROID_EDITOR_PACKAGES: Set<String> = hashSetOf(
+        "com.foxdebug.acode",       // Acode
+        "com.foxdebug.acodefree",   // Acode Free
+        "io.spck",                  // Spck Editor
+        "com.rhmsoft.edit",         // QuickEdit Text Editor
+        "com.rhmsoft.edit.pro",     // QuickEdit Pro
+        "com.rhmsoft.code",         // Code Editor (Rhythm Software)
+        "com.termux",               // Termux
+        "com.blacksquircle.ui"      // Squircle CE
+    )
+
+    val TECHNICAL_FIELD_PHRASES: List<String> = listOf(
+        "file name", "file path", "ip address", "server address", "source code",
+        "command line", "package name"
+    )
+
+    val TECHNICAL_FIELD_WORD_REGEX: Regex = Regex(
+        "\\b(url|uri|website|domain|hostname|host|filename|filepath|terminal|shell|command|regex|json|xml|html|css|sql|ipv4|endpoint|package)\\b"
+    )
+
+    private val deletionCounts = LinkedHashMap<String, Int>(32, 0.75f, true)
+    private val learnedExceptions = LinkedHashSet<String>()
+
+    @Synchronized
+    fun recordAutoSpaceDeletion(patternKey: String): Boolean {
+        val normalized = patternKey.trim().lowercase(Locale.US)
+        if (normalized.isEmpty()) return false
+        val nextCount = (deletionCounts[normalized] ?: 0) + 1
+        deletionCounts[normalized] = nextCount
+        if (deletionCounts.size > MAX_USER_EXCEPTIONS) {
+            val eldest = deletionCounts.keys.firstOrNull()
+            if (eldest != null) deletionCounts.remove(eldest)
+        }
+        if (nextCount >= USER_EXCEPTION_BACKSPACE_THRESHOLD) {
+            if (learnedExceptions.size >= MAX_USER_EXCEPTIONS) {
+                val eldest = learnedExceptions.firstOrNull()
+                if (eldest != null) learnedExceptions.remove(eldest)
+            }
+            learnedExceptions.add(normalized)
+            return true
+        }
+        return false
+    }
+
+    @Synchronized
+    fun isUserException(patternKey: String): Boolean {
+        if (learnedExceptions.isEmpty() || patternKey.isEmpty()) return false
+        return patternKey.trim().lowercase(Locale.US) in learnedExceptions
+    }
+
+    @Synchronized
+    fun clearUserExceptions() {
+        deletionCounts.clear()
+        learnedExceptions.clear()
+    }
+
+    @Synchronized
+    fun getLearnedUserExceptions(): Set<String> = learnedExceptions.toSet()
+
+    fun buildPatternKey(before: CharSequence?, triggerChar: Char): String {
+        if (before.isNullOrEmpty()) return ""
+        var i = before.length - 2
+        while (i >= 0 && !before[i].isWhitespace()) i--
+        val token = before.subSequence(i + 1, before.length - 1).toString()
+        if (token.isEmpty()) return ""
+        return "$token$triggerChar"
+    }
+}
+
+/**
+ * Lightweight, real-time, whole-token Context-Aware Dot Detection System for Smart Space.
+ */
+object SmartSpaceDotDetector {
+
+    private val TOKEN_BOUNDARY_CHARS: Set<Char> = setOf(
+        '(', ')', '[', ']', '{', '}', '<', '>',
+        '"', '\'', '`', ',', ';', '!', '?', '।', '॥',
+        '«', '»', '“', '”', '‘', '’', '\u00A0'
+    )
+
+    private val OPENING_BRACKET_CHARS: Set<Char> = setOf('(', '[', '{')
+
     fun shouldInsertSpaceAfterDot(
         before: CharSequence,
         nextText: String,
         after: CharSequence? = null,
         editorContext: DotEditorContext? = null
     ): Boolean {
+        return evaluateDotDecision(before, nextText, after, editorContext) == SmartSpaceDecision.ALLOW_SPACE
+    }
+
+    fun evaluateDotDecision(
+        before: CharSequence,
+        nextText: String,
+        after: CharSequence? = null,
+        editorContext: DotEditorContext? = null
+    ): SmartSpaceDecision {
         if (before.isEmpty() || before[before.length - 1] != '.' || nextText.isEmpty()) {
-            return false
+            return SmartSpaceDecision.BLOCK_SPACE
         }
         val firstNext = nextText[0]
         if (firstNext == ' ' ||
@@ -147,20 +265,31 @@ object SmartSpaceDotDetector {
             firstNext == '\t' ||
             firstNext == '.'
         ) {
-            return false
+            return SmartSpaceDecision.BLOCK_SPACE
         }
 
         // Duplicate space guard when spacing already exists right after the cursor.
         if (!after.isNullOrEmpty()) {
             val firstAfter = after[0]
             if (firstAfter == ' ' || firstAfter == '\u00A0' || firstAfter == '\t') {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
         }
 
         // Priority 1: Explicit editor context & InputType
         if (editorContext?.shouldSuppressDotSmartSpace() == true) {
-            return false
+            return SmartSpaceDecision.BLOCK_SPACE
+        }
+
+        // Handle '.' immediately following ']' (array[0].name) or ')' (getUser().name vs See note (1). Then)
+        if (before.length >= 2) {
+            val charBeforeDot = before[before.length - 2]
+            if (charBeforeDot == ']') {
+                return SmartSpaceDecision.BLOCK_SPACE
+            }
+            if (charBeforeDot == ')') {
+                return evaluateDotAfterClosingParen(before, firstNext, after)
+            }
         }
 
         // Extract whole token before the dot
@@ -173,7 +302,7 @@ object SmartSpaceDotDetector {
         val leftRaw = before.subSequence(tokenStart, before.length - 1).toString()
         if (leftRaw.isEmpty()) {
             // Hidden dotfiles (.gitignore, .env) or standalone leading dot
-            return false
+            return SmartSpaceDecision.BLOCK_SPACE
         }
         val prefixBeforeToken = before.subSequence(0, tokenStart).toString()
 
@@ -183,17 +312,29 @@ object SmartSpaceDotDetector {
         val combinedRight = nextPart + afterPart
 
         if (combinedRight.isEmpty()) {
-            // Non-token punctuation or opening bracket such as '(' right after a dot
             if (firstNext in OPENING_BRACKET_CHARS &&
                 !leftRaw.endsWith('.') &&
                 !isTechnicalOrComplexLeft(leftRaw) &&
                 !hasCodePrefixOperator(prefixBeforeToken) &&
-                leftRaw.lowercase(Locale.US) !in PROGRAMMING_RECEIVERS &&
+                leftRaw.lowercase(Locale.US) !in SmartSpaceConfig.PROGRAMMING_RECEIVERS &&
                 (leftRaw[0] in 'A'..'Z' || prefixBeforeToken.trimEnd().isNotEmpty())
             ) {
-                return true
+                return SmartSpaceDecision.ALLOW_SPACE
             }
-            return false
+            return SmartSpaceDecision.BLOCK_SPACE
+        }
+
+        // Priority 2 (structural URL / Path / Email checks must apply even if left ends with '.', e.g. gemini.google.com/....)
+        if (leftRaw.contains("://") ||
+            leftRaw.contains('@') ||
+            leftRaw.contains('/') ||
+            leftRaw.contains('\\') ||
+            combinedRight.contains("://") ||
+            combinedRight.contains('@') ||
+            combinedRight.contains('/') ||
+            combinedRight.contains('\\')
+        ) {
+            return SmartSpaceDecision.BLOCK_SPACE
         }
 
         val rightFirstSegment = extractFirstRightSegment(combinedRight)
@@ -202,23 +343,12 @@ object SmartSpaceDotDetector {
         val isEllipsisLeft = leftRaw.endsWith('.')
 
         if (!isEllipsisLeft) {
-            // Priority 2: URL, Domain, Email & Multi-dot tokens
-            if (leftRaw.contains("://") ||
-                leftRaw.contains('@') ||
-                leftRaw.contains('/') ||
-                combinedRight.contains("://") ||
-                combinedRight.contains('@') ||
-                combinedRight.contains('/')
-            ) {
-                return false
-            }
-
             if (leftRaw.equals("www", ignoreCase = true)) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             if (dotsInLeft >= 1 || rightDotCount >= 1) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             val rightLower = rightFirstSegment.lowercase(Locale.US)
@@ -226,53 +356,56 @@ object SmartSpaceDotDetector {
                 isAllLowerAscii(rightFirstSegment) ||
                     (isAllUpperAscii(leftRaw) && isAllUpperAscii(rightFirstSegment))
 
-            if (matchesExtensionOrTldCase && isDomainHostLabel(leftRaw) && rightLower in KNOWN_TLDS) {
-                return false
+            if (matchesExtensionOrTldCase &&
+                isDomainHostLabel(leftRaw) &&
+                rightLower in SmartSpaceConfig.DOMAIN_TLDS
+            ) {
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
-            // Priority 3: File Name & Extension
-            if (matchesExtensionOrTldCase && rightLower in KNOWN_EXTENSIONS) {
-                return false
+            // Priority 3: File Name & Extension (including Bangla/Unicode stems like রিপোর্ট.pdf)
+            if (matchesExtensionOrTldCase && rightLower in SmartSpaceConfig.FILE_EXTENSIONS) {
+                return SmartSpaceDecision.BLOCK_SPACE
             }
             if (hasFilenameStemMarkers(leftRaw) && isAllLowerAsciiAlphaNum(rightFirstSegment)) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
-            // Priority 4: IP Address & Numeric / Decimal / Version
+            // Priority 4: IP Address & Numeric / Decimal / Version / Date
             if (isAnyDigit(leftRaw[leftRaw.length - 1]) && isAnyDigit(firstNext)) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             // Priority 5: Programming & Technical Expressions
             if (leftRaw.contains('_') ||
-                leftRaw.contains('$') ||
+                hasDollarIdentifier(leftRaw) ||
                 leftRaw.contains('=') ||
                 combinedRight.contains('_') ||
-                combinedRight.contains('$') ||
+                hasDollarIdentifier(combinedRight) ||
                 combinedRight.contains('=')
             ) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             if (hasCodePrefixOperator(prefixBeforeToken)) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             if (hasInternalUppercase(rightFirstSegment)) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             if (isAllUpperAscii(leftRaw) && isAllUpperAscii(rightFirstSegment) && rightFirstSegment.length >= 2) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             val leftLower = leftRaw.lowercase(Locale.US)
-            if (leftLower in PROGRAMMING_RECEIVERS &&
+            if (leftLower in SmartSpaceConfig.PROGRAMMING_RECEIVERS &&
                 (firstNext in 'a'..'z' ||
                     isAllUpperAscii(rightFirstSegment) ||
-                    leftRaw in CAPITALIZED_CLASS_RECEIVERS)
+                    leftRaw in SmartSpaceConfig.CAPITALIZED_CLASS_RECEIVERS)
             ) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             if (leftRaw.length == 1 &&
@@ -280,27 +413,106 @@ object SmartSpaceDotDetector {
                 combinedRight.length == 1 &&
                 combinedRight[0] in 'A'..'Z'
             ) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
         }
 
-        // Priority 6: Normal Sentence Punctuation
+        // Priority 6: Normal Sentence Punctuation & Title Abbreviations
         if (isNonAsciiLetter(firstNext)) {
-            return true
+            if (!isEllipsisLeft &&
+                containsBengali(leftRaw) &&
+                leftRaw !in SmartSpaceConfig.BENGALI_TITLE_ABBREVIATIONS &&
+                (dotsInLeft >= 1 || isSingleBengaliInitialSyllable(leftRaw))
+            ) {
+                // Protects Bengali initials such as এ.বি.সি. while allowing ড., ডা., মো., প্রফ.
+                return SmartSpaceDecision.BLOCK_SPACE
+            }
+            return SmartSpaceDecision.ALLOW_SPACE
         }
 
         if (firstNext in 'A'..'Z') {
             if (!isEllipsisLeft && afterPart.isNotEmpty()) {
                 // Cursor is inside an existing contiguous token right after the dot
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
-            return true
+            return SmartSpaceDecision.ALLOW_SPACE
         }
 
-        // Priority 7: Conservative fallback for ambiguous lowercase/digit tokens
-        // Prevents premature space insertion during incremental typing (e.g. index. + h)
-        // and protects ambiguous lowercase pairs (hello.world, my.name, file.unknown, example.test).
+        // Priority 7: Pending / Conservative fallback for incomplete or ambiguous lowercase tokens
+        if (!isEllipsisLeft &&
+            firstNext in 'a'..'z' &&
+            combinedRight.length <= 2 &&
+            leftRaw.all { it in 'a'..'z' || it in 'A'..'Z' }
+        ) {
+            return SmartSpaceDecision.PENDING
+        }
+
+        return SmartSpaceDecision.BLOCK_SPACE
+    }
+
+    private fun evaluateDotAfterClosingParen(
+        before: CharSequence,
+        firstNext: Char,
+        after: CharSequence?
+    ): SmartSpaceDecision {
+        // Lowercase or digit after ').' indicates member/method chaining (e.g. getUser().name)
+        if (firstNext in 'a'..'z' || isAnyDigit(firstNext)) {
+            return SmartSpaceDecision.BLOCK_SPACE
+        }
+        // Check matching '(' to distinguish function call chaining "getUser().Name" from prose "See note (1). Then"
+        var depth = 0
+        var openParenIdx = -1
+        for (i in before.length - 2 downTo 0) {
+            val ch = before[i]
+            if (ch == ')') depth++
+            else if (ch == '(') {
+                depth--
+                if (depth == 0) {
+                    openParenIdx = i
+                    break
+                }
+            }
+        }
+        if (openParenIdx > 0) {
+            val charBeforeOpen = before[openParenIdx - 1]
+            if (charBeforeOpen in 'a'..'z' ||
+                charBeforeOpen in 'A'..'Z' ||
+                charBeforeOpen in '0'..'9' ||
+                charBeforeOpen == '_' ||
+                charBeforeOpen == '$'
+            ) {
+                return SmartSpaceDecision.BLOCK_SPACE
+            }
+        }
+        if (!after.isNullOrEmpty() && extractLeadingToken(after).isNotEmpty()) {
+            return SmartSpaceDecision.BLOCK_SPACE
+        }
+        return if (firstNext in 'A'..'Z' || isNonAsciiLetter(firstNext)) {
+            SmartSpaceDecision.ALLOW_SPACE
+        } else {
+            SmartSpaceDecision.BLOCK_SPACE
+        }
+    }
+
+    private fun containsBengali(s: String): Boolean {
+        for (ch in s) {
+            if (ch in '\u0980'..'\u09FF') return true
+        }
         return false
+    }
+
+    private fun isSingleBengaliInitialSyllable(s: String): Boolean {
+        if (s.isEmpty() || s.length > 2) return false
+        var baseCount = 0
+        for (ch in s) {
+            if (isAnyDigit(ch)) return false
+            val isVowelSignOrMark = ch in '\u09BE'..'\u09CD' || ch == '\u09D7' || ch in '\u0981'..'\u0983'
+            if (!isVowelSignOrMark) {
+                if (!Character.isLetter(ch)) return false
+                baseCount++
+            }
+        }
+        return baseCount == 1
     }
 
     private fun isTokenBoundaryChar(ch: Char): Boolean {
@@ -319,7 +531,7 @@ object SmartSpaceDotDetector {
         var i = 0
         while (i < right.length) {
             val ch = right[i]
-            if (ch == '.' || ch == '/' || ch == ':' || ch == '?' || ch == '#' || ch == '@') {
+            if (ch == '.' || ch == '/' || ch == '\\' || ch == ':' || ch == '?' || ch == '#' || ch == '@') {
                 break
             }
             i++
@@ -331,6 +543,7 @@ object SmartSpaceDotDetector {
         return leftRaw.contains('.') ||
             leftRaw.contains("://") ||
             leftRaw.contains('/') ||
+            leftRaw.contains('\\') ||
             leftRaw.contains('@') ||
             leftRaw.contains('_') ||
             leftRaw.contains('$') ||
@@ -408,6 +621,16 @@ object SmartSpaceDotDetector {
             }
         }
         return hasLower && hasUpperAfterFirst
+    }
+
+    private fun hasDollarIdentifier(s: String): Boolean {
+        for (i in s.indices) {
+            if (s[i] != '$') continue
+            val prevIsIdent = i > 0 && (s[i - 1] in 'a'..'z' || s[i - 1] in 'A'..'Z' || s[i - 1] == '_')
+            val nextIsIdent = i + 1 < s.length && (s[i + 1] in 'a'..'z' || s[i + 1] in 'A'..'Z' || s[i + 1] == '_' || s[i + 1] == '$')
+            if (prevIsIdent || nextIsIdent) return true
+        }
+        return false
     }
 
     private fun isAnyDigit(ch: Char): Boolean {

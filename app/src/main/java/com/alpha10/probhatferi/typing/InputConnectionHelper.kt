@@ -33,7 +33,8 @@ class InputConnectionHelper {
         val hasEnterAction: Boolean = false,
         val smartEnter: SmartEnterResolution = SmartEnterResolution(),
         val inputType: Int = 0,
-        val isTechnicalOrCodeField: Boolean = false
+        val isTechnicalOrCodeField: Boolean = false,
+        val packageName: String? = null
     ) {
         val isSensitive: Boolean
             get() = isPassword || isNumberOrPhone || isEmailOrUrl || noPersonalizedLearning || isOtpPinOrCard
@@ -54,7 +55,8 @@ class InputConnectionHelper {
                 isEmailOrUrl = isEmailOrUrl,
                 isPassword = isPassword,
                 isNumberOrPhone = isNumberOrPhone,
-                isTechnicalOrCodeField = isTechnicalOrCodeField
+                isTechnicalOrCodeField = isTechnicalOrCodeField,
+                packageName = packageName
             )
         }
     }
@@ -69,22 +71,48 @@ class InputConnectionHelper {
     )
     private val closeSet = setOf(")", "]", "}", "\"", "'", "`")
 
+    private data class AutoInsertedSpaceRecord(
+        val prefixWithSpace: String,
+        val suffixTyped: String
+    ) {
+        val expectedBefore: String get() = prefixWithSpace + suffixTyped
+    }
+
     private var lastCaseCycleKey: String? = null
     private var lastCaseMode: Int = -1
     private var suppressedBackspacePrefix: String? = null
+    private var autoInsertedSpaceRecord: AutoInsertedSpaceRecord? = null
+    private val sessionBackspaceDeletionCounts = LinkedHashMap<String, Int>(16, 0.75f, true)
+    private val sessionLearnedExceptions = LinkedHashSet<String>()
     private var selectionAnchor: Int = -1
     private var selectionFocus: Int = -1
     private var preferredVerticalColumn: Int = -1
 
     fun resetSessionState() {
-        suppressedBackspacePrefix = null
+        clearSmartSpaceTransientState()
         clearSelectionAnchor()
+    }
+
+    private fun clearSmartSpaceTransientState() {
+        suppressedBackspacePrefix = null
+        autoInsertedSpaceRecord = null
     }
 
     private fun isSmartSpaceSuppressedAfterBackspace(before: CharSequence?): Boolean {
         val prefix = suppressedBackspacePrefix ?: return false
         return !before.isNullOrEmpty() && before.endsWith(prefix)
     }
+
+    private fun isLearnedSessionException(before: CharSequence?): Boolean {
+        if (before.isNullOrEmpty()) return false
+        val trigger = before[before.length - 1]
+        if (trigger !in SMART_SPACE_TRIGGER_CHARS) return false
+        val key = SmartSpaceConfig.buildPatternKey(before, trigger)
+        if (key.isEmpty()) return false
+        return key.lowercase(Locale.US) in sessionLearnedExceptions || SmartSpaceConfig.isUserException(key)
+    }
+
+    fun getSessionLearnedExceptions(): Set<String> = sessionLearnedExceptions.toSet()
 
     fun clearSelectionAnchor() {
         selectionAnchor = -1
@@ -148,7 +176,7 @@ class InputConnectionHelper {
         }.lowercase(Locale.US)
 
         val isOtpPinOrCard = containsSensitiveFieldHint(hintBlob)
-        val isTechnicalOrCode = containsTechnicalFieldHint(hintBlob, info.packageName)
+        val isTechnicalOrCode = containsTechnicalFieldHint(hintBlob, packageName = null)
 
         return EditorProfile(
             isPassword = isPassword,
@@ -162,7 +190,8 @@ class InputConnectionHelper {
             hasEnterAction = smartEnter.executesEditorAction,
             smartEnter = smartEnter,
             inputType = inputType,
-            isTechnicalOrCodeField = isTechnicalOrCode
+            isTechnicalOrCodeField = isTechnicalOrCode,
+            packageName = info.packageName
         )
     }
 
@@ -205,7 +234,7 @@ class InputConnectionHelper {
 
     fun commitText(ic: InputConnection?, text: String): Boolean {
         if (ic == null || text.isEmpty()) return false
-        suppressedBackspacePrefix = null
+        clearSmartSpaceTransientState()
         return runCatching {
             ic.commitText(text, 1)
         }.getOrDefault(false)
@@ -218,12 +247,9 @@ class InputConnectionHelper {
         profile: EditorProfile
     ): Boolean {
         if (ic == null || text.isEmpty()) return false
-        val prepared = if (settings.smartSpaceClearEnabled && !profile.isSensitive) {
-            cleanInterWordSpaces(text)
-        } else {
-            text
-        }
-        return commitSmartText(ic, prepared, settings, profile)
+        clearSmartSpaceTransientState()
+        // Never alter internal content of pasted text; only evaluate boundary smart space.
+        return commitSmartText(ic, text, settings, profile, preserveIncomingContent = true)
     }
 
     fun commitSmartPunctuation(
@@ -232,14 +258,15 @@ class InputConnectionHelper {
         settings: KeyboardSettings,
         profile: EditorProfile
     ): Boolean {
-        return commitSmartText(ic, text, settings, profile)
+        return commitSmartText(ic, text, settings, profile, preserveIncomingContent = false)
     }
 
     private fun commitSmartText(
         ic: InputConnection?,
         text: String,
         settings: KeyboardSettings,
-        profile: EditorProfile
+        profile: EditorProfile,
+        preserveIncomingContent: Boolean = false
     ): Boolean {
         if (ic == null || text.isEmpty()) return false
         val allowSmart = !profile.isSensitive
@@ -250,7 +277,8 @@ class InputConnectionHelper {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
                 suppressedBackspacePrefix = null
-                val normalized = if (settings.smartSpaceClearEnabled) {
+                autoInsertedSpaceRecord = null
+                val normalized = if (!preserveIncomingContent && settings.smartSpaceClearEnabled) {
                     cleanInterWordSpaces(text)
                 } else {
                     text
@@ -258,12 +286,27 @@ class InputConnectionHelper {
                 return@runCatching ic.commitText(normalized, 1)
             }
 
-            val before = ic.getTextBeforeCursor(128, 0)
+            val before = ic.getTextBeforeCursor(160, 0)
+            val editorCtx = profile.toDotEditorContext()
 
-            // 1. Smart Punctuation: strip trailing space before punctuation
-            if (allowSmart && settings.smartPunctuationEnabled && text in PUNCTUATION_ATTACH_SET) {
+            // 1. Smart Punctuation: strip trailing space before punctuation (skipped in code context and paste)
+            if (!preserveIncomingContent && allowSmart && settings.smartPunctuationEnabled && text in PUNCTUATION_ATTACH_SET) {
                 suppressedBackspacePrefix = null
-                val stripCount = computeTrailingSpaceStripCount(before, text)
+                // Safe retroactive repair: ONLY when keyboard itself auto-inserted the space and subsequent @ / / / \ confirms technical structure
+                if (tryRetroactiveAutoSpaceRepair(ic, before, text)) {
+                    return@runCatching true
+                }
+                val skipStripForCode = CodeContextDetector.shouldSkipTrailingSpaceStripForCode(
+                    before = before,
+                    punctuationToCommit = text,
+                    editorContext = editorCtx
+                )
+                val stripCount = if (skipStripForCode) 0 else computeTrailingSpaceStripCount(before, text)
+                if (stripCount == 0 && text == ".") {
+                    advanceAutoInsertedSpaceTracker(before, text)
+                } else {
+                    autoInsertedSpaceRecord = null
+                }
                 return@runCatching if (stripCount > 0) {
                     ic.beginBatchEdit()
                     ic.deleteSurroundingText(stripCount, 0)
@@ -277,7 +320,7 @@ class InputConnectionHelper {
 
             // 2. Handle Space key with Smart Space Clear
             if (text == " ") {
-                suppressedBackspacePrefix = null
+                clearSmartSpaceTransientState()
                 if (allowSmart && settings.smartSpaceClearEnabled) {
                     val action = evaluateInterWordSpaceOnSpaceKey(before)
                     when (action) {
@@ -294,30 +337,40 @@ class InputConnectionHelper {
                 return@runCatching ic.commitText(" ", 1)
             }
 
-            val cleanedText = if (allowSmart && settings.smartSpaceClearEnabled) {
+            val cleanedText = if (!preserveIncomingContent && allowSmart && settings.smartSpaceClearEnabled) {
                 cleanInterWordSpaces(text)
             } else {
                 text
             }
 
-            // 3. Smart Space Clear before non-whitespace word input
-            val extraSpacesToDelete = if (allowSmart && settings.smartSpaceClearEnabled) {
+            // Check retroactive auto-space repair on '/', '\\', '@' or confirmed multi-dot extension (e.g. App. Config.js)
+            if (!preserveIncomingContent && allowSmart && tryRetroactiveAutoSpaceRepair(ic, before, cleanedText)) {
+                return@runCatching true
+            }
+
+            val needsAfterForContext = allowSmart &&
+                settings.smartSpaceEnabled &&
+                !before.isNullOrEmpty() &&
+                before[before.length - 1] in SMART_SPACE_TRIGGER_CHARS
+            val afterForContext = if (needsAfterForContext) ic.getTextAfterCursor(48, 0) else null
+
+            // 3. Smart Space Clear before non-whitespace word input (preserved off inside non-comment code & paste)
+            val rawExtraSpaces = if (!preserveIncomingContent && allowSmart && settings.smartSpaceClearEnabled) {
                 computeSmartSpaceClearBeforeCursor(before, cleanedText)
             } else {
                 0
             }
+            val extraSpacesToDelete = if (rawExtraSpaces > 0 &&
+                CodeContextDetector.assess(before, afterForContext, cleanedText, editorCtx).shouldSuppressAllAutoSpace
+            ) {
+                0
+            } else {
+                rawExtraSpaces
+            }
 
             // 4. Smart Space: lazily insert a single space after punctuation right as next word starts
-            val afterForDot = if (allowSmart &&
-                settings.smartSpaceEnabled &&
-                !before.isNullOrEmpty() &&
-                before[before.length - 1] == '.'
-            ) {
-                ic.getTextAfterCursor(32, 0)
-            } else {
-                null
-            }
-            val suppressedAfterBackspace = isSmartSpaceSuppressedAfterBackspace(before)
+            val suppressedAfterBackspace = isSmartSpaceSuppressedAfterBackspace(before) ||
+                isLearnedSessionException(before)
             val prependSmartSpace = allowSmart &&
                 settings.smartSpaceEnabled &&
                 !suppressedAfterBackspace &&
@@ -325,11 +378,26 @@ class InputConnectionHelper {
                 shouldInsertSmartSpaceBefore(
                     before = before,
                     nextText = cleanedText,
-                    after = afterForDot,
-                    editorContext = profile.toDotEditorContext()
+                    after = afterForContext,
+                    editorContext = editorCtx
                 )
 
             suppressedBackspacePrefix = null
+            if (prependSmartSpace &&
+                !preserveIncomingContent &&
+                !before.isNullOrEmpty() &&
+                before[before.length - 1] == '.' &&
+                !cleanedText.any { it.isWhitespace() }
+            ) {
+                autoInsertedSpaceRecord = AutoInsertedSpaceRecord(
+                    prefixWithSpace = before.toString().takeLast(32) + " ",
+                    suffixTyped = cleanedText
+                )
+            } else if (!preserveIncomingContent) {
+                advanceAutoInsertedSpaceTracker(before, cleanedText)
+            } else {
+                autoInsertedSpaceRecord = null
+            }
 
             if (extraSpacesToDelete > 0) {
                 ic.beginBatchEdit()
@@ -346,6 +414,56 @@ class InputConnectionHelper {
             runCatching { ic.endBatchEdit() }
             commitText(ic, text)
         }
+    }
+
+    private fun advanceAutoInsertedSpaceTracker(before: CharSequence?, committed: String) {
+        val rec = autoInsertedSpaceRecord ?: return
+        if (before.isNullOrEmpty() ||
+            !before.endsWith(rec.expectedBefore) ||
+            committed.isEmpty() ||
+            committed.any { it.isWhitespace() } ||
+            rec.suffixTyped.length + committed.length > 24
+        ) {
+            autoInsertedSpaceRecord = null
+            return
+        }
+        autoInsertedSpaceRecord = rec.copy(suffixTyped = rec.suffixTyped + committed)
+    }
+
+    private fun tryRetroactiveAutoSpaceRepair(
+        ic: InputConnection,
+        before: CharSequence?,
+        incoming: String
+    ): Boolean {
+        val rec = autoInsertedSpaceRecord ?: return false
+        if (before.isNullOrEmpty() || !before.endsWith(rec.expectedBefore) || incoming.isEmpty()) {
+            autoInsertedSpaceRecord = null
+            return false
+        }
+        val first = incoming[0]
+        val isStructuralTrigger = first == '@' || first == '/' || first == '\\'
+        val dotIdx = rec.suffixTyped.indexOf('.')
+        val formsConfirmedMultiDotExtension = dotIdx > 0 && dotIdx < rec.suffixTyped.length - 1 &&
+            (rec.suffixTyped.substring(dotIdx + 1) + incoming).lowercase(Locale.US) in SmartSpaceConfig.FILE_EXTENSIONS
+        val isMultiDotSecondDotPending = false
+
+        if ((isStructuralTrigger && !rec.suffixTyped.contains('.')) || formsConfirmedMultiDotExtension) {
+            val deleteCount = rec.suffixTyped.length + 1
+            ic.beginBatchEdit()
+            val deleted = ic.deleteSurroundingText(deleteCount, 0)
+            val committed = if (deleted) {
+                ic.commitText(rec.suffixTyped + incoming, 1)
+            } else {
+                false
+            }
+            ic.endBatchEdit()
+            autoInsertedSpaceRecord = null
+            return committed
+        }
+        if (isMultiDotSecondDotPending) {
+            return false
+        }
+        return false
     }
 
     fun commitBengaliText(
@@ -371,22 +489,29 @@ class InputConnectionHelper {
                 return@runCatching ic.commitText(text, 1)
             }
 
-            val before = ic.getTextBeforeCursor(128, 0)
-            val extraSpacesToDelete = if (allowSmart && settings.smartSpaceClearEnabled) {
+            val before = ic.getTextBeforeCursor(160, 0)
+            val editorCtx = profile.toDotEditorContext()
+            val needsAfterForContext = allowSmart &&
+                settings.smartSpaceEnabled &&
+                !before.isNullOrEmpty() &&
+                before[before.length - 1] in SMART_SPACE_TRIGGER_CHARS
+            val afterForContext = if (needsAfterForContext) ic.getTextAfterCursor(48, 0) else null
+
+            val rawExtraSpaces = if (allowSmart && settings.smartSpaceClearEnabled) {
                 computeSmartSpaceClearBeforeCursor(before, text)
             } else {
                 0
             }
-            val afterForDot = if (allowSmart &&
-                settings.smartSpaceEnabled &&
-                !before.isNullOrEmpty() &&
-                before[before.length - 1] == '.'
+            val extraSpacesToDelete = if (rawExtraSpaces > 0 &&
+                CodeContextDetector.assess(before, afterForContext, text, editorCtx).shouldSuppressAllAutoSpace
             ) {
-                ic.getTextAfterCursor(32, 0)
+                0
             } else {
-                null
+                rawExtraSpaces
             }
-            val suppressedAfterBackspace = isSmartSpaceSuppressedAfterBackspace(before)
+
+            val suppressedAfterBackspace = isSmartSpaceSuppressedAfterBackspace(before) ||
+                isLearnedSessionException(before)
             val prependSmartSpace = allowSmart &&
                 settings.smartSpaceEnabled &&
                 !suppressedAfterBackspace &&
@@ -394,11 +519,11 @@ class InputConnectionHelper {
                 shouldInsertSmartSpaceBefore(
                     before = before,
                     nextText = text,
-                    after = afterForDot,
-                    editorContext = profile.toDotEditorContext()
+                    after = afterForContext,
+                    editorContext = editorCtx
                 )
 
-            suppressedBackspacePrefix = null
+            clearSmartSpaceTransientState()
 
             val effectiveBefore = when {
                 prependSmartSpace -> " "
@@ -442,8 +567,8 @@ class InputConnectionHelper {
 
         return runCatching {
             val selected = ic.getSelectedText(0)?.toString().orEmpty()
-            val after = ic.getTextAfterCursor(32, 0)?.toString().orEmpty()
-            val before = ic.getTextBeforeCursor(128, 0)?.toString().orEmpty()
+            val after = ic.getTextAfterCursor(48, 0)?.toString().orEmpty()
+            val before = ic.getTextBeforeCursor(160, 0)?.toString().orEmpty()
 
             if (settings.typeOverEnabled && selected.isEmpty() && symbol in closeSet && after.startsWith(symbol)) {
                 val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
@@ -524,7 +649,7 @@ class InputConnectionHelper {
         word: String
     ): Boolean {
         if (ic == null || word.isEmpty()) return false
-        suppressSmartSpaceAfterBackspace = false
+        clearSmartSpaceTransientState()
         return runCatching {
             val before = ic.getTextBeforeCursor(64, 0)
             val prefix = WordSuggestionEngine.extractActivePrefix(before, language)
@@ -595,7 +720,7 @@ class InputConnectionHelper {
      */
     fun moveCursorByCharacter(ic: InputConnection?, delta: Int): Boolean {
         if (ic == null || delta == 0) return false
-        suppressSmartSpaceAfterBackspace = false
+        clearSmartSpaceTransientState()
         return runCatching {
             val extracted = ic.getExtractedText(ExtractedTextRequest(), 0)
             if (extracted?.text != null) {
@@ -697,7 +822,7 @@ class InputConnectionHelper {
         return runCatching {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
-                suppressedBackspacePrefix = null
+                clearSmartSpaceTransientState()
                 ic.commitText("", 1)
                 return@runCatching true
             }
@@ -707,21 +832,32 @@ class InputConnectionHelper {
                 val afterChar = ic.getTextAfterCursor(1, 0)?.toString().orEmpty()
                 if (beforeChar.isNotEmpty() && openPairs[beforeChar] == afterChar) {
                     if (ic.deleteSurroundingText(1, 1)) {
-                        suppressedBackspacePrefix = null
+                        clearSmartSpaceTransientState()
                         return@runCatching true
                     }
                 }
             }
 
             val before = ic.getTextBeforeCursor(32, 0)
-            suppressedBackspacePrefix = if (!before.isNullOrEmpty() &&
+            autoInsertedSpaceRecord = null
+            if (!before.isNullOrEmpty() &&
                 before.length >= 2 &&
                 before[before.length - 1] == ' ' &&
                 before[before.length - 2] in SMART_SPACE_TRIGGER_CHARS
             ) {
-                before.subSequence(0, before.length - 1).toString()
+                val prefixWithoutSpace = before.subSequence(0, before.length - 1).toString()
+                suppressedBackspacePrefix = prefixWithoutSpace
+                val patternKey = SmartSpaceConfig.buildPatternKey(prefixWithoutSpace, before[before.length - 2])
+                if (patternKey.isNotEmpty()) {
+                    val normalizedKey = patternKey.lowercase(Locale.US)
+                    val nextCount = (sessionBackspaceDeletionCounts[normalizedKey] ?: 0) + 1
+                    sessionBackspaceDeletionCounts[normalizedKey] = nextCount
+                    if (nextCount >= SmartSpaceConfig.USER_EXCEPTION_BACKSPACE_THRESHOLD) {
+                        sessionLearnedExceptions.add(normalizedKey)
+                    }
+                }
             } else {
-                null
+                suppressedBackspacePrefix = null
             }
             val deleteCount = UnicodeComposer.backspaceDeleteLength(before, language)
             if (deleteCount > 0) {
@@ -743,7 +879,7 @@ class InputConnectionHelper {
         return runCatching {
             val selected = ic.getSelectedText(0)
             if (!selected.isNullOrEmpty()) {
-                suppressSmartSpaceAfterBackspace = false
+                clearSmartSpaceTransientState()
                 ic.commitText("", 1)
                 return@runCatching true
             }
@@ -766,7 +902,7 @@ class InputConnectionHelper {
         smartEnterEnabled: Boolean = true
     ): Boolean {
         if (ic == null) return false
-        suppressSmartSpaceAfterBackspace = false
+        clearSmartSpaceTransientState()
         val resolution = profile.resolveSmartEnter(smartEnterEnabled)
         return runCatching {
             val actionId = resolution.editorActionId
@@ -787,7 +923,7 @@ class InputConnectionHelper {
         selectMode: Boolean = false
     ): Boolean {
         if (ic == null) return false
-        suppressSmartSpaceAfterBackspace = false
+        clearSmartSpaceTransientState()
         return runCatching {
             when (action) {
                 EditingAction.SELECT -> {
@@ -1190,24 +1326,9 @@ class InputConnectionHelper {
 
         private val SENSITIVE_WORD_REGEX = Regex("\\b(pin|otp|cvv|cvc|ssn|nid)\\b")
 
-        private val TECHNICAL_FIELD_PHRASES = listOf(
-            "file name", "file path", "ip address", "server address", "source code",
-            "command line", "package name"
-        )
+        private val TECHNICAL_FIELD_PHRASES = SmartSpaceConfig.TECHNICAL_FIELD_PHRASES
 
-        private val TECHNICAL_FIELD_WORD_REGEX = Regex(
-            "\\b(url|uri|website|domain|hostname|host|filename|filepath|terminal|shell|command|regex|json|xml|html|css|sql|ipv4|endpoint|package)\\b"
-        )
-
-        private val TECHNICAL_EDITOR_PACKAGES = setOf(
-            "com.termux",
-            "com.termux.nightly",
-            "jackpal.androidterm",
-            "com.foxdebug.acode",
-            "com.foxdebug.acodefree",
-            "io.spck",
-            "com.spck"
-        )
+        private val TECHNICAL_FIELD_WORD_REGEX = SmartSpaceConfig.TECHNICAL_FIELD_WORD_REGEX
 
         fun containsSensitiveFieldHint(lowercaseHintBlob: String): Boolean {
             if (lowercaseHintBlob.isBlank()) return false
@@ -1219,7 +1340,7 @@ class InputConnectionHelper {
             lowercaseHintBlob: String,
             packageName: String? = null
         ): Boolean {
-            if (!packageName.isNullOrBlank() && packageName.lowercase(Locale.US) in TECHNICAL_EDITOR_PACKAGES) {
+            if (CodeContextDetector.isVerifiedCodeEditorPackage(packageName)) {
                 return true
             }
             if (lowercaseHintBlob.isBlank()) return false
@@ -1256,8 +1377,6 @@ class InputConnectionHelper {
         /**
          * Determines whether a single space should be automatically inserted right after
          * punctuation when the user types the first character of the next word.
-         * Delegates dot ('.') handling to the Context-Aware Dot Detection System while
-         * keeping all non-dot punctuation rules (।, ॥, ,, ?, !, ;, :, …) unchanged.
          */
         @JvmOverloads
         fun shouldInsertSmartSpaceBefore(
@@ -1266,21 +1385,67 @@ class InputConnectionHelper {
             after: CharSequence? = null,
             editorContext: DotEditorContext? = null
         ): Boolean {
-            if (before.isNullOrEmpty() || nextText.isEmpty()) return false
+            return evaluateSmartSpaceDecision(
+                before = before,
+                nextText = nextText,
+                after = after,
+                editorContext = editorContext
+            ) == SmartSpaceDecision.ALLOW_SPACE
+        }
+
+        /**
+         * Universal Context-Aware Smart Space evaluation returning one of:
+         * ALLOW_SPACE, BLOCK_SPACE, or PENDING.
+         */
+        @JvmOverloads
+        fun evaluateSmartSpaceDecision(
+            before: CharSequence?,
+            nextText: String,
+            after: CharSequence? = null,
+            editorContext: DotEditorContext? = null
+        ): SmartSpaceDecision {
+            if (before.isNullOrEmpty() || nextText.isEmpty()) return SmartSpaceDecision.BLOCK_SPACE
             val firstNext = nextText[0]
             if (firstNext == ' ' || firstNext == '\u00A0' || firstNext == '\n' || firstNext == '\r' || firstNext == '\t') {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
             if (nextText in PUNCTUATION_ATTACH_SET || firstNext in CLOSING_OR_JOINER_CHARS) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
             val lastBefore = before[before.length - 1]
             if (lastBefore !in SMART_SPACE_TRIGGER_CHARS) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
+            }
+
+            // Duplicate space guard when spacing already exists right after the cursor.
+            if (!after.isNullOrEmpty() && (after[0] == ' ' || after[0] == '\u00A0' || after[0] == '\t')) {
+                return SmartSpaceDecision.BLOCK_SPACE
+            }
+
+            // User-configured exceptions
+            val patternKey = SmartSpaceConfig.buildPatternKey(before, lastBefore)
+            if (patternKey.isNotEmpty() && SmartSpaceConfig.isUserException(patternKey)) {
+                return SmartSpaceDecision.BLOCK_SPACE
+            }
+
+            // Protect unary/composite operators (!flag, if (!x), ?., ??, ::, =, +, <, >)
+            if (CodeContextDetector.hasCodeOperatorOrPunctuationConflict(before, nextText)) {
+                return SmartSpaceDecision.BLOCK_SPACE
+            }
+
+            // Confidence-based Code Context Protection (Editor Package, EditorInfo, Syntax Signals)
+            val codeAssessment = CodeContextDetector.assess(
+                before = before,
+                after = after,
+                nextText = nextText,
+                editorContext = editorContext
+            )
+            if (codeAssessment.shouldSuppressAllAutoSpace) {
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
             if (lastBefore == '.') {
-                return SmartSpaceDotDetector.shouldInsertSpaceAfterDot(
+                return SmartSpaceDotDetector.evaluateDotDecision(
                     before = before,
                     nextText = nextText,
                     after = after,
@@ -1294,10 +1459,14 @@ class InputConnectionHelper {
                 isAnyDigit(prevBeforePunct) &&
                 isAnyDigit(firstNext)
             ) {
-                return false
+                return SmartSpaceDecision.BLOCK_SPACE
             }
 
-            if (lastBefore == ':') {
+            if (lastBefore == ':' || lastBefore == '?') {
+                if (lastBefore == ':' && (firstNext == '\\' || firstNext == '/')) {
+                    // Windows drive / URI scheme path (e.g. C:\Users\..., file:/...)
+                    return SmartSpaceDecision.BLOCK_SPACE
+                }
                 val tokenStart = run {
                     var i = before.length - 2
                     while (i >= 0 && !before[i].isWhitespace()) i--
@@ -1305,10 +1474,72 @@ class InputConnectionHelper {
                 }
                 val tokenBefore = before.subSequence(tokenStart, before.length - 1).toString()
                 if (tokenBefore.equals("www", ignoreCase = true) || tokenBefore.contains("://")) {
-                    return false
+                    return SmartSpaceDecision.BLOCK_SPACE
+                }
+                if (lastBefore == ':' &&
+                    (tokenBefore.equals("localhost", ignoreCase = true) ||
+                        tokenBefore.contains('.') ||
+                        tokenBefore.contains('/') ||
+                        tokenBefore.contains('\\'))
+                ) {
+                    return SmartSpaceDecision.BLOCK_SPACE
+                }
+                if (lastBefore == '?') {
+                    // URL query string on domain/path without scheme (e.g. gemini.google.com/app?hl=bn)
+                    if (looksLikeUrlOrPathBeforeQuery(tokenBefore, firstNext, nextText, after)) {
+                        return SmartSpaceDecision.BLOCK_SPACE
+                    }
+                    if ((firstNext in 'a'..'z' || firstNext in '0'..'9') &&
+                        (tokenBefore.length == 1 ||
+                            tokenBefore.contains('_') ||
+                            tokenBefore.contains('$') ||
+                            tokenBefore.endsWith(')') ||
+                            hasInternalUpperAscii(tokenBefore) ||
+                            nextText.contains(':'))
+                    ) {
+                        return SmartSpaceDecision.BLOCK_SPACE
+                    }
                 }
             }
-            return true
+            return SmartSpaceDecision.ALLOW_SPACE
+        }
+
+        private fun looksLikeUrlOrPathBeforeQuery(
+            tokenBefore: String,
+            firstNext: Char,
+            nextText: String,
+            after: CharSequence?
+        ): Boolean {
+            if (tokenBefore.isEmpty()) return false
+            if (tokenBefore.contains("://") || tokenBefore.contains('/') || tokenBefore.contains('\\')) {
+                return true
+            }
+            val lastDot = tokenBefore.lastIndexOf('.')
+            if (lastDot > 0 && lastDot < tokenBefore.length - 1) {
+                val tail = tokenBefore.substring(lastDot + 1).lowercase(Locale.US)
+                if (tail in SmartSpaceConfig.DOMAIN_TLDS || tail in SmartSpaceConfig.FILE_EXTENSIONS) {
+                    if (firstNext in 'a'..'z' ||
+                        firstNext in '0'..'9' ||
+                        nextText.contains('=') ||
+                        after?.contains('=') == true
+                    ) {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+
+        private fun hasInternalUpperAscii(text: String): Boolean {
+            if (text.length < 2) return false
+            var hasLower = false
+            var hasUpperAfterFirst = false
+            for (i in text.indices) {
+                val ch = text[i]
+                if (ch in 'a'..'z') hasLower = true
+                else if (i > 0 && ch in 'A'..'Z') hasUpperAfterFirst = true
+            }
+            return hasLower && hasUpperAfterFirst
         }
 
         /**
