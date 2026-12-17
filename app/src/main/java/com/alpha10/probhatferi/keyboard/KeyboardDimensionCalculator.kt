@@ -253,18 +253,18 @@ object KeyboardDimensionCalculator {
         val emojiTabHeightPx = (dpToPx(30) * scale).roundToInt().coerceIn(dpToPx(18), dpToPx(30))
 
         val emojiAvailableGridPx = (displayAreaHeightPx - emojiTabHeightPx - bottomUtilityBarHeightPx - panelPadSmallPx * 4)
-            .coerceAtLeast(dpToPx(32))
+            .coerceAtLeast(2)
         val emojiCellHeightPx = minOf(
             (dpToPx(40) * displayScale).roundToInt().coerceIn(dpToPx(22), dpToPx(40)),
-            (emojiAvailableGridPx / 2).coerceAtLeast(dpToPx(18))
+            (emojiAvailableGridPx / 2).coerceAtLeast(1)
         )
 
         val categoryAvailableGridPx = (displayAreaHeightPx - categorySymbolBottomKeyHeightPx - keySpacingPx)
-            .coerceAtLeast(dpToPx(32))
+            .coerceAtLeast(2)
         val categorySymbolCellHeightPx = minOf(
             (dpToPx(settings.keyHeightDp.coerceIn(36, 46)) * displayScale).roundToInt()
                 .coerceIn(dpToPx(22), dpToPx(46)),
-            (categoryAvailableGridPx / 2).coerceAtLeast(dpToPx(18))
+            (categoryAvailableGridPx / 2).coerceAtLeast(1)
         )
 
         fun clampSp(baseSp: Float, minPreferredSp: Float, safeCapSp: Float): Float {

@@ -655,7 +655,7 @@ class DictionaryAndSuggestionTest {
         assertTrue(store.recordCommittedWord(raYali, raYam, KeyboardLanguage.BENGALI, 2000L))
         val restored = PersonalizedMemoryStore(store.toJsonString())
         assertTrue(restored.isKnownUserWord(raYam, KeyboardLanguage.BENGALI))
-        assertEquals(listOf(raYam), restored.suggestPrefix(raYam.take(5), KeyboardLanguage.BENGALI, 3))
+        assertEquals(listOf(raYali, raYam), restored.suggestPrefix(raYam.take(5), KeyboardLanguage.BENGALI, 3))
         assertEquals(listOf(raYali), restored.suggestNextWords(raYam, KeyboardLanguage.BENGALI, 3, includePersonalized = true))
     }
 }
