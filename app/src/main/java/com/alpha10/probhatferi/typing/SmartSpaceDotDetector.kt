@@ -360,6 +360,15 @@ object SmartSpaceDotDetector {
                 isDomainHostLabel(leftRaw) &&
                 rightLower in SmartSpaceConfig.DOMAIN_TLDS
             ) {
+                if (rightFirstSegment.length <= 2 &&
+                    firstNext in 'a'..'z' &&
+                    afterPart.isEmpty() &&
+                    leftRaw.all { it in 'a'..'z' || it in 'A'..'Z' } &&
+                    !isAllUpperAscii(leftRaw) &&
+                    leftRaw.lowercase(Locale.US) !in SmartSpaceConfig.PROGRAMMING_RECEIVERS
+                ) {
+                    return SmartSpaceDecision.PENDING
+                }
                 return SmartSpaceDecision.BLOCK_SPACE
             }
 
