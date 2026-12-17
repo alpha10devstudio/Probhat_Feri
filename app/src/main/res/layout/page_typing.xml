@@ -244,6 +244,25 @@
                     android:textSize="12sp" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
+                    android:id="@+id/switchSmartEnterLongPressSend"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:tag="long press enter send animation hold duration স্মার্ট এন্টার মেসেজ"
+                    android:text="@string/setting_smart_enter_long_press_send"
+                    android:textColor="@color/app_text_primary"
+                    android:textSize="14sp" />
+
+                <TextView
+                    android:id="@+id/tvSmartEnterLongPressSendSub"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:layout_marginBottom="4dp"
+                    android:text="@string/setting_smart_enter_long_press_send_sub"
+                    android:textColor="@color/app_text_secondary"
+                    android:textSize="12sp" />
+
+                <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/switchDirectShiftLongPress"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
@@ -428,6 +447,72 @@
                             android:textColor="@color/app_text_primary"
                             android:textSize="13sp" />
                     </com.google.android.material.textfield.TextInputLayout>
+                </LinearLayout>
+
+                <!-- Long Press to Send Hold Duration Slider (300 - 1500 ms, default 700 ms) -->
+                <LinearLayout
+                    android:id="@+id/layoutLongPressSendDuration"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="12dp"
+                    android:orientation="vertical"
+                    android:tag="long press send hold duration enter smart ms">
+
+                    <TextView
+                        android:id="@+id/tvLongPressSendDuration"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/app_text_primary"
+                        android:textSize="14sp"
+                        android:textStyle="bold" />
+
+                    <com.google.android.material.slider.Slider
+                        android:id="@+id/sliderLongPressSendDuration"
+                        style="@style/ProbhatSlider"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:stepSize="10"
+                        android:value="700"
+                        android:valueFrom="300"
+                        android:valueTo="1500" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <com.google.android.material.textfield.TextInputLayout
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.Dense"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginEnd="8dp"
+                            android:layout_weight="1"
+                            android:hint="@string/setting_long_press_send_hint"
+                            app:boxBackgroundColor="#FFFFFF">
+
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/etLongPressSendMs"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:imeOptions="actionDone"
+                                android:inputType="number"
+                                android:maxLines="1"
+                                android:textColor="@color/app_text_primary"
+                                android:textSize="13sp" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnResetLongPressSendDuration"
+                            style="@style/Widget.Material3.Button.OutlinedButton"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="@string/btn_reset_long_press_send_duration"
+                            android:textAllCaps="false"
+                            android:textColor="@color/accent_blue"
+                            android:textSize="12sp"
+                            app:strokeColor="@color/app_card_stroke" />
+                    </LinearLayout>
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>

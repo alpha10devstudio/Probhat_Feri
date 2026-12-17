@@ -7,6 +7,7 @@ import com.alpha10.probhatferi.data.CustomThemeConfig
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.ThemePresetCatalog
+import com.alpha10.probhatferi.keyboard.KeyboardDimensionCalculator
 import com.alpha10.probhatferi.layout.EnglishLayout
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.typing.InputConnectionHelper
@@ -503,5 +504,124 @@ class ProbhatBanglaLayoutTest {
 
         val after12h = ClipboardRepository.pruneExpiredEntries(entries, autoDeleteHours = 12, nowMs = now)
         assertEquals(3, after12h.size)
+    }
+
+    @Test
+    fun landscapeHeightDefaultAndBoundsStayWithinContract() {
+        val defaults = KeyboardSettings()
+        assertEquals(50, KeyboardSettings.DEFAULT_LANDSCAPE_HEIGHT_PERCENT)
+        assertEquals(35, KeyboardSettings.MIN_LANDSCAPE_HEIGHT_PERCENT)
+        assertEquals(75, KeyboardSettings.MAX_LANDSCAPE_HEIGHT_PERCENT)
+        assertEquals(50, defaults.landscapeHeightPercent)
+    }
+
+    @Test
+    fun portraitDimensionsRemainIdenticalRegardlessOfLandscapeHeightSetting() {
+        val density = 3.0f
+        val dpToPx = { value: Int -> (value * density).toInt() }
+        val baseSettings = KeyboardSettings()
+        val baselinePortrait = KeyboardDimensionCalculator.resolve(
+            isLandscape = false,
+            availableScreenHeightPx = (800 * density).toInt(),
+            settings = baseSettings,
+            density = density,
+            dpToPx = dpToPx
+        )
+
+        listOf(35, 50, 62, 75).forEach { pct ->
+            val portrait = KeyboardDimensionCalculator.resolve(
+                isLandscape = false,
+                availableScreenHeightPx = (800 * density).toInt(),
+                settings = baseSettings.copy(landscapeHeightPercent = pct),
+                density = density,
+                dpToPx = dpToPx
+            )
+            assertEquals(baselinePortrait, portrait)
+        }
+
+        // Verify portrait preserves exact configured values
+        assertFalse(baselinePortrait.isLandscape)
+        assertEquals(dpToPx(baseSettings.contextRowHeightDp), baselinePortrait.contextRowHeightPx)
+        assertEquals(dpToPx(baseSettings.toolbarHeightDp), baselinePortrait.toolbarHeightPx)
+        assertEquals(dpToPx(baseSettings.keySpacingDp), baselinePortrait.keySpacingPx)
+        assertEquals(dpToPx(baseSettings.keyPaddingDp), baselinePortrait.keyPaddingPx)
+        assertEquals(baseSettings.cornerRadiusDp, baselinePortrait.cornerRadiusDp)
+        assertEquals(dpToPx(38), baselinePortrait.bottomUtilityBarHeightPx)
+        assertEquals(22f, baselinePortrait.emojiCellTextSizeSp, 0.001f)
+        assertEquals(18f, baselinePortrait.scaleKeyFont(18f), 0.001f)
+    }
+
+    @Test
+    fun landscapeDimensionsScaleProportionallyToConfiguredPercentageWithZeroOverflow() {
+        val density = 2.75f
+        val dpToPx = { value: Int -> (value * density).toInt() }
+        val screenHeightsDp = listOf(320, 360, 411, 720)
+        val percentages = listOf(35, 50, 60, 75)
+
+        for (screenHeightDp in screenHeightsDp) {
+            val screenHeightPx = (screenHeightDp * density).toInt()
+            for (numberRow in listOf(false, true)) {
+                var previousTotal = 0
+                for (pct in percentages) {
+                    val settings = KeyboardSettings(
+                        numberRowEnabled = numberRow,
+                        landscapeHeightPercent = pct
+                    )
+                    val dim = KeyboardDimensionCalculator.resolve(
+                        isLandscape = true,
+                        availableScreenHeightPx = screenHeightPx,
+                        settings = settings,
+                        density = density,
+                        dpToPx = dpToPx
+                    )
+                    assertTrue(dim.isLandscape)
+                    assertEquals(dim.targetTotalHeightPx, dim.totalHeightPx)
+                    assertTrue(
+                        "Total height ${dim.totalHeightPx} should increase or match monotonic percentage $pct",
+                        dim.totalHeightPx >= previousTotal
+                    )
+                    previousTotal = dim.totalHeightPx
+
+                    // Exact vertical budget balance -> zero clipping
+                    val chromeSum = dim.outerPadTopPx +
+                        dim.outerPadBottomPx +
+                        dim.contextRowHeightPx +
+                        dim.toolbarTopMarginPx +
+                        dim.toolbarHeightPx +
+                        dim.toolbarBottomMarginPx +
+                        dim.displayAreaHeightPx
+                    assertEquals(dim.totalHeightPx, chromeSum)
+
+                    // Key rows + gaps strictly fit inside displayAreaHeightPx
+                    val rowCount = if (numberRow) 5 else 4
+                    val rowsTotal = rowCount * dim.effectiveRowHeightPx + (rowCount - 1) * dim.keySpacingPx
+                    assertTrue(
+                        "Rows ($rowsTotal) must fit inside displayAreaHeightPx (${dim.displayAreaHeightPx})",
+                        rowsTotal <= dim.displayAreaHeightPx
+                    )
+
+                    // Emoji and Category Symbol grid cells + bottom bar fit cleanly without overflowing displayAreaHeightPx
+                    val emojiMinHeight = dim.emojiTabHeightPx + dim.bottomUtilityBarHeightPx +
+                        dim.panelPadSmallPx * 4 + dim.emojiCellHeightPx * 2
+                    assertTrue(
+                        "Emoji panel layout ($emojiMinHeight) should fit inside displayAreaHeightPx (${dim.displayAreaHeightPx})",
+                        emojiMinHeight <= dim.displayAreaHeightPx + dim.panelPadSmallPx
+                    )
+
+                    val catMinHeight = dim.categorySymbolBottomKeyHeightPx + dim.keySpacingPx +
+                        dim.categorySymbolCellHeightPx * 2
+                    assertTrue(
+                        "Category symbol layout ($catMinHeight) should fit inside displayAreaHeightPx (${dim.displayAreaHeightPx})",
+                        catMinHeight <= dim.displayAreaHeightPx + dim.keySpacingPx
+                    )
+
+                    // Fonts scale safely without exceeding row cap or dropping below readable bounds
+                    val scaledKeySp = dim.scaleKeyFont(settings.bengaliFontSizeSp.toFloat())
+                    assertTrue(scaledKeySp in 8.5f..dim.maxSafeGlyphSp.coerceAtLeast(8.5f))
+                    assertTrue(dim.toolbarTextSizeSp in 9f..13f)
+                    assertTrue(dim.emojiCellTextSizeSp in 12f..22f)
+                }
+            }
+        }
     }
 }

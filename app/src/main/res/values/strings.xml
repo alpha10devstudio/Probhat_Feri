@@ -121,6 +121,11 @@
     <string name="setting_smart_space_clear_sub">শব্দের মাঝে একাধিক স্পেস থাকলে একটি স্পেস রেখে বাকিগুলো সরাবে</string>
     <string name="setting_smart_enter">Smart Enter Behavior</string>
     <string name="setting_smart_enter_sub">Automatically detects the current input field and displays the appropriate Enter key icon and action.</string>
+    <string name="setting_smart_enter_long_press_send">Long Press Enter to Send</string>
+    <string name="setting_smart_enter_long_press_send_sub">যেখানে Enter চাপলে নতুন লাইন হয় এবং একই ফিল্ডে মেসেজ পাঠাতে হয়, সেখানে Enter ধরে রাখলে Animated Fill পূর্ণ হয়ে মেসেজ Send হবে।</string>
+    <string name="setting_long_press_send_duration">Long Press to Send Hold Duration: %1$d ms</string>
+    <string name="setting_long_press_send_hint">Milliseconds (300 – 1500)</string>
+    <string name="btn_reset_long_press_send_duration">Default (700 ms)</string>
 
     <string name="setting_voice_enabled">Voice Typing Enabled</string>
     <string name="setting_voice_continuous_note">Continuous Listening: Mic বন্ধ না করা পর্যন্ত চালু থাকবে</string>
@@ -158,6 +163,10 @@
 
     <string name="appearance_dimensions_title">Keyboard Dimensions</string>
     <string name="setting_keyboard_height">Keyboard Height: %1$d dp</string>
+    <string name="setting_landscape_keyboard_height">Landscape Keyboard Height: %1$d%%</string>
+    <string name="setting_landscape_keyboard_height_sub">ল্যান্ডস্কেপ মোডে স্ক্রিনের মোট উচ্চতার %1$d%% (ডিফল্ট ৫০%%)।</string>
+    <string name="btn_reset_landscape_height">Reset to Default</string>
+    <string name="msg_landscape_height_reset">Landscape Keyboard Height ডিফল্ট ৫০%%-এ ফিরিয়ে নেওয়া হয়েছে</string>
     <string name="setting_key_height">Key Height: %1$d dp</string>
     <string name="setting_key_spacing">Key Spacing: %1$d dp</string>
     <string name="setting_key_padding">Key Padding: %1$d dp</string>

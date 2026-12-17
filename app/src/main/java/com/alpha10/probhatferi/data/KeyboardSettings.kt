@@ -18,6 +18,8 @@ data class KeyboardSettings(
     val smartSpaceEnabled: Boolean = true,
     val smartSpaceClearEnabled: Boolean = true,
     val smartEnterEnabled: Boolean = true,
+    val smartEnterLongPressSendEnabled: Boolean = true,
+    val smartEnterLongPressSendDurationMs: Int = DEFAULT_SMART_ENTER_LONG_PRESS_SEND_MS,
     val personalizedSuggestionsEnabled: Boolean = true,
     val autoCorrectEnabled: Boolean = true,
 
@@ -51,6 +53,7 @@ data class KeyboardSettings(
     val previewBubbleVerticalOffsetDp: Int = DEFAULT_PREVIEW_OFFSET_DP,
     val toolbarHeightDp: Int = 40,
     val contextRowHeightDp: Int = 36,
+    val landscapeHeightPercent: Int = DEFAULT_LANDSCAPE_HEIGHT_PERCENT,
 
     // Themes
     val activeThemeId: String = ThemePresetCatalog.DEFAULT_PRESET_ID,
@@ -99,6 +102,9 @@ data class KeyboardSettings(
         const val DEFAULT_PREVIEW_DURATION_MS = 300
         const val MIN_PREVIEW_DURATION_MS = 50
         const val MAX_PREVIEW_DURATION_MS = 800
+        const val DEFAULT_SMART_ENTER_LONG_PRESS_SEND_MS = 700
+        const val MIN_SMART_ENTER_LONG_PRESS_SEND_MS = 300
+        const val MAX_SMART_ENTER_LONG_PRESS_SEND_MS = 1500
         const val DEFAULT_PREVIEW_TEXT_SIZE_SP = 28
         const val MIN_PREVIEW_TEXT_SIZE_SP = 18
         const val MAX_PREVIEW_TEXT_SIZE_SP = 42
@@ -121,5 +127,9 @@ data class KeyboardSettings(
         const val DEFAULT_VOICE_RETRY_DELAY_MS = 1000
         const val MIN_VOICE_RETRY_DELAY_MS = 200
         const val MAX_VOICE_RETRY_DELAY_MS = 5000
+
+        const val DEFAULT_LANDSCAPE_HEIGHT_PERCENT = 50
+        const val MIN_LANDSCAPE_HEIGHT_PERCENT = 35
+        const val MAX_LANDSCAPE_HEIGHT_PERCENT = 75
     }
 }

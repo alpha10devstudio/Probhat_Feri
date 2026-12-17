@@ -470,6 +470,11 @@ class MainActivity : AppCompatActivity() {
         t.switchSmartEnterBehavior.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setSmartEnterEnabled(checked) }
         }
+        t.switchSmartEnterLongPressSend.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setSmartEnterLongPressSendEnabled(checked) }
+            }
+        }
         t.switchPreviewBubble.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setPreviewBubbleEnabled(checked) }
         }
@@ -491,6 +496,35 @@ class MainActivity : AppCompatActivity() {
         }
         t.etPreviewDurationMs.setOnFocusChangeListener { _, hasFocus ->
             if (!hasFocus && !isBindingSettings) commitPreviewDurationInput()
+        }
+        t.sliderLongPressSendDuration.addOnChangeListener { _, value, fromUser ->
+            val ms = value.roundToInt().coerceIn(
+                KeyboardSettings.MIN_SMART_ENTER_LONG_PRESS_SEND_MS,
+                KeyboardSettings.MAX_SMART_ENTER_LONG_PRESS_SEND_MS
+            )
+            t.tvLongPressSendDuration.text = getString(R.string.setting_long_press_send_duration, ms)
+            if (fromUser && !isBindingSettings) {
+                if (t.etLongPressSendMs.text?.toString() != ms.toString()) t.etLongPressSendMs.setText(ms.toString())
+                lifecycleScope.launch { settingsRepository.setSmartEnterLongPressSendDurationMs(ms) }
+            }
+        }
+        t.etLongPressSendMs.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                commitLongPressSendDurationInput()
+                true
+            } else {
+                false
+            }
+        }
+        t.etLongPressSendMs.setOnFocusChangeListener { _, hasFocus ->
+            if (!hasFocus && !isBindingSettings) commitLongPressSendDurationInput()
+        }
+        t.btnResetLongPressSendDuration.setOnClickListener {
+            lifecycleScope.launch {
+                settingsRepository.setSmartEnterLongPressSendDurationMs(
+                    KeyboardSettings.DEFAULT_SMART_ENTER_LONG_PRESS_SEND_MS
+                )
+            }
         }
         t.switchHaptic.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) {
@@ -603,6 +637,7 @@ class MainActivity : AppCompatActivity() {
             t.switchSmartSpace,
             t.switchSmartSpaceClear,
             t.switchSmartEnterBehavior,
+            t.switchSmartEnterLongPressSend,
             t.switchDirectShiftLongPress,
             t.switchDevCombos,
             t.switchSpaceSwipeLang,
@@ -630,6 +665,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         t.tvSmartEnterBehaviorSub.visibility = t.switchSmartEnterBehavior.visibility
+        t.tvSmartEnterLongPressSendSub.visibility = t.switchSmartEnterLongPressSend.visibility
+        t.layoutLongPressSendDuration.visibility = if (q.isEmpty()) {
+            View.VISIBLE
+        } else {
+            val durTag = "${t.tvLongPressSendDuration.text} ${t.layoutLongPressSendDuration.tag ?: ""}".lowercase(Locale.getDefault())
+            if (durTag.contains(q)) View.VISIBLE else View.GONE
+        }
     }
 
     // ========== PAGE 3: APPEARANCE LISTENERS ==========
@@ -657,6 +699,23 @@ class MainActivity : AppCompatActivity() {
             val v = value.roundToInt()
             a.tvKeyboardHeight.text = getString(R.string.setting_keyboard_height, v)
             if (fromUser && !isBindingSettings) lifecycleScope.launch { settingsRepository.setKeyboardHeightDp(v) }
+        }
+        a.sliderLandscapeKeyboardHeight.addOnChangeListener { _, value, fromUser ->
+            val v = value.roundToInt().coerceIn(
+                KeyboardSettings.MIN_LANDSCAPE_HEIGHT_PERCENT,
+                KeyboardSettings.MAX_LANDSCAPE_HEIGHT_PERCENT
+            )
+            a.tvLandscapeKeyboardHeight.text = getString(R.string.setting_landscape_keyboard_height, v)
+            a.tvLandscapeKeyboardHeightSub.text = getString(R.string.setting_landscape_keyboard_height_sub, v)
+            if (fromUser && !isBindingSettings) {
+                lifecycleScope.launch { settingsRepository.setLandscapeHeightPercent(v) }
+            }
+        }
+        a.btnResetLandscapeHeight.setOnClickListener {
+            lifecycleScope.launch {
+                settingsRepository.setLandscapeHeightPercent(KeyboardSettings.DEFAULT_LANDSCAPE_HEIGHT_PERCENT)
+                Toast.makeText(this@MainActivity, R.string.msg_landscape_height_reset, Toast.LENGTH_SHORT).show()
+            }
         }
         a.sliderKeyHeight.addOnChangeListener { _, value, fromUser ->
             val v = value.roundToInt()
@@ -1424,6 +1483,27 @@ class MainActivity : AppCompatActivity() {
         lifecycleScope.launch { settingsRepository.setPreviewBubbleDurationMs(clamped) }
     }
 
+    private fun commitLongPressSendDurationInput() {
+        val t = binding.pageTyping
+        val parsed = t.etLongPressSendMs.text?.toString()?.trim()?.toIntOrNull()
+        val snapped = ((parsed ?: KeyboardSettings.DEFAULT_SMART_ENTER_LONG_PRESS_SEND_MS) / 10f).roundToInt() * 10
+        val clamped = snapped.coerceIn(
+            KeyboardSettings.MIN_SMART_ENTER_LONG_PRESS_SEND_MS,
+            KeyboardSettings.MAX_SMART_ENTER_LONG_PRESS_SEND_MS
+        )
+        t.etLongPressSendMs.setText(clamped.toString())
+        t.etLongPressSendMs.error = if (
+            parsed == null ||
+            parsed < KeyboardSettings.MIN_SMART_ENTER_LONG_PRESS_SEND_MS ||
+            parsed > KeyboardSettings.MAX_SMART_ENTER_LONG_PRESS_SEND_MS
+        ) {
+            "Range 300–1500"
+        } else {
+            null
+        }
+        lifecycleScope.launch { settingsRepository.setSmartEnterLongPressSendDurationMs(clamped) }
+    }
+
     private fun commitVoiceRetryDelayInput() {
         val t = binding.pageTyping
         val raw = t.etVoiceRetrySec.text?.toString()?.trim()?.replace(',', '.')
@@ -1618,6 +1698,11 @@ class MainActivity : AppCompatActivity() {
                     t.switchSmartSpace.isChecked = s.smartSpaceEnabled
                     t.switchSmartSpaceClear.isChecked = s.smartSpaceClearEnabled
                     t.switchSmartEnterBehavior.isChecked = s.smartEnterEnabled
+                    t.switchSmartEnterLongPressSend.isChecked = s.smartEnterLongPressSendEnabled
+                    val longPressSendActive = s.smartEnterEnabled && s.smartEnterLongPressSendEnabled
+                    t.switchSmartEnterLongPressSend.isEnabled = s.smartEnterEnabled
+                    t.switchSmartEnterLongPressSend.alpha = if (s.smartEnterEnabled) 1f else 0.55f
+                    t.tvSmartEnterLongPressSendSub.alpha = if (s.smartEnterEnabled) 1f else 0.55f
                     t.switchPreviewBubble.isChecked = s.previewBubbleEnabled
                     val durSnapped = ((s.previewBubbleDurationMs / 10f).roundToInt() * 10).coerceIn(50, 800)
                     t.sliderPreviewDuration.value = durSnapped.toFloat()
@@ -1625,6 +1710,20 @@ class MainActivity : AppCompatActivity() {
                     if (!t.etPreviewDurationMs.hasFocus()) {
                         t.etPreviewDurationMs.setText(durSnapped.toString())
                         t.etPreviewDurationMs.error = null
+                    }
+                    val sendHoldSnapped = ((s.smartEnterLongPressSendDurationMs / 10f).roundToInt() * 10).coerceIn(
+                        KeyboardSettings.MIN_SMART_ENTER_LONG_PRESS_SEND_MS,
+                        KeyboardSettings.MAX_SMART_ENTER_LONG_PRESS_SEND_MS
+                    )
+                    t.sliderLongPressSendDuration.value = sendHoldSnapped.toFloat()
+                    t.sliderLongPressSendDuration.isEnabled = longPressSendActive
+                    t.tvLongPressSendDuration.text = getString(R.string.setting_long_press_send_duration, sendHoldSnapped)
+                    t.layoutLongPressSendDuration.alpha = if (longPressSendActive) 1f else 0.55f
+                    t.etLongPressSendMs.isEnabled = longPressSendActive
+                    t.btnResetLongPressSendDuration.isEnabled = longPressSendActive
+                    if (!t.etLongPressSendMs.hasFocus()) {
+                        t.etLongPressSendMs.setText(sendHoldSnapped.toString())
+                        t.etLongPressSendMs.error = null
                     }
                     t.switchHaptic.isChecked = s.hapticFeedbackEnabled
                     t.switchKeypressSound.isChecked = s.keypressSoundEnabled
@@ -1679,6 +1778,19 @@ class MainActivity : AppCompatActivity() {
                     bindAppearanceDisplayModeCards(s.themeMode)
                     a.sliderKeyboardHeight.value = s.keyboardHeightDp.toFloat()
                     a.tvKeyboardHeight.text = getString(R.string.setting_keyboard_height, s.keyboardHeightDp)
+                    a.sliderLandscapeKeyboardHeight.value = s.landscapeHeightPercent.toFloat()
+                    a.tvLandscapeKeyboardHeight.text = getString(
+                        R.string.setting_landscape_keyboard_height,
+                        s.landscapeHeightPercent
+                    )
+                    a.tvLandscapeKeyboardHeightSub.text = getString(
+                        R.string.setting_landscape_keyboard_height_sub,
+                        s.landscapeHeightPercent
+                    )
+                    val canResetLandscape =
+                        s.landscapeHeightPercent != KeyboardSettings.DEFAULT_LANDSCAPE_HEIGHT_PERCENT
+                    a.btnResetLandscapeHeight.isEnabled = canResetLandscape
+                    a.btnResetLandscapeHeight.alpha = if (canResetLandscape) 1f else 0.55f
                     a.sliderKeyHeight.value = s.keyHeightDp.toFloat()
                     a.tvKeyHeight.text = getString(R.string.setting_key_height, s.keyHeightDp)
                     a.sliderKeySpacing.value = s.keySpacingDp.toFloat()

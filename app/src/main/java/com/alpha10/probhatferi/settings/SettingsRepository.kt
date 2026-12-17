@@ -51,6 +51,8 @@ class SettingsRepository(private val context: Context) {
         val SMART_SPACE_ENABLED = booleanPreferencesKey("smart_space_enabled")
         val SMART_SPACE_CLEAR_ENABLED = booleanPreferencesKey("smart_space_clear_enabled")
         val SMART_ENTER_ENABLED = booleanPreferencesKey("smart_enter_enabled")
+        val SMART_ENTER_LONG_PRESS_SEND_ENABLED = booleanPreferencesKey("smart_enter_long_press_send_enabled")
+        val SMART_ENTER_LONG_PRESS_SEND_DURATION_MS = intPreferencesKey("smart_enter_long_press_send_duration_ms")
         val PERSONALIZED_SUGGESTIONS_ENABLED = booleanPreferencesKey("personalized_suggestions_enabled")
         val AUTO_CORRECT_ENABLED = booleanPreferencesKey("auto_correct_enabled")
 
@@ -83,6 +85,7 @@ class SettingsRepository(private val context: Context) {
         val PREVIEW_BUBBLE_OFFSET_DP = intPreferencesKey("preview_bubble_offset_dp")
         val TOOLBAR_HEIGHT_DP = intPreferencesKey("toolbar_height_dp")
         val CONTEXT_ROW_HEIGHT_DP = intPreferencesKey("context_row_height_dp")
+        val LANDSCAPE_HEIGHT_PERCENT = intPreferencesKey("landscape_height_percent")
 
         val ACTIVE_THEME_ID = stringPreferencesKey("active_theme_id")
         val SAVED_CUSTOM_THEMES_JSON = stringPreferencesKey("saved_custom_themes_json")
@@ -149,6 +152,13 @@ class SettingsRepository(private val context: Context) {
                 smartSpaceEnabled = prefs[Keys.SMART_SPACE_ENABLED] ?: true,
                 smartSpaceClearEnabled = prefs[Keys.SMART_SPACE_CLEAR_ENABLED] ?: true,
                 smartEnterEnabled = prefs[Keys.SMART_ENTER_ENABLED] ?: true,
+                smartEnterLongPressSendEnabled = prefs[Keys.SMART_ENTER_LONG_PRESS_SEND_ENABLED] ?: true,
+                smartEnterLongPressSendDurationMs = (prefs[Keys.SMART_ENTER_LONG_PRESS_SEND_DURATION_MS]
+                    ?: KeyboardSettings.DEFAULT_SMART_ENTER_LONG_PRESS_SEND_MS)
+                    .coerceIn(
+                        KeyboardSettings.MIN_SMART_ENTER_LONG_PRESS_SEND_MS,
+                        KeyboardSettings.MAX_SMART_ENTER_LONG_PRESS_SEND_MS
+                    ),
                 personalizedSuggestionsEnabled = prefs[Keys.PERSONALIZED_SUGGESTIONS_ENABLED] ?: true,
                 autoCorrectEnabled = prefs[Keys.AUTO_CORRECT_ENABLED] ?: true,
 
@@ -224,6 +234,12 @@ class SettingsRepository(private val context: Context) {
                     ),
                 toolbarHeightDp = (prefs[Keys.TOOLBAR_HEIGHT_DP] ?: 40).coerceIn(32, 56),
                 contextRowHeightDp = (prefs[Keys.CONTEXT_ROW_HEIGHT_DP] ?: 36).coerceIn(28, 52),
+                landscapeHeightPercent = (prefs[Keys.LANDSCAPE_HEIGHT_PERCENT]
+                    ?: KeyboardSettings.DEFAULT_LANDSCAPE_HEIGHT_PERCENT)
+                    .coerceIn(
+                        KeyboardSettings.MIN_LANDSCAPE_HEIGHT_PERCENT,
+                        KeyboardSettings.MAX_LANDSCAPE_HEIGHT_PERCENT
+                    ),
 
                 activeThemeId = (prefs[Keys.ACTIVE_THEME_ID] ?: ThemePresetCatalog.DEFAULT_PRESET_ID).let {
                     if (it == ThemePresetCatalog.LEGACY_3D_THEME_ID) ThemePresetCatalog.DEFAULT_3D_THEME_ID else it
@@ -335,6 +351,18 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setSmartEnterEnabled(enabled: Boolean) {
         context.probhatSettingsDataStore.edit { it[Keys.SMART_ENTER_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartEnterLongPressSendEnabled(enabled: Boolean) {
+        context.probhatSettingsDataStore.edit { it[Keys.SMART_ENTER_LONG_PRESS_SEND_ENABLED] = enabled }
+    }
+
+    suspend fun setSmartEnterLongPressSendDurationMs(durationMs: Int) {
+        val clamped = durationMs.coerceIn(
+            KeyboardSettings.MIN_SMART_ENTER_LONG_PRESS_SEND_MS,
+            KeyboardSettings.MAX_SMART_ENTER_LONG_PRESS_SEND_MS
+        )
+        context.probhatSettingsDataStore.edit { it[Keys.SMART_ENTER_LONG_PRESS_SEND_DURATION_MS] = clamped }
     }
 
     suspend fun setPersonalizedSuggestionsEnabled(enabled: Boolean) {
@@ -501,6 +529,7 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.PREVIEW_BUBBLE_OFFSET_DP)
             prefs.remove(Keys.TOOLBAR_HEIGHT_DP)
             prefs.remove(Keys.CONTEXT_ROW_HEIGHT_DP)
+            prefs.remove(Keys.LANDSCAPE_HEIGHT_PERCENT)
         }
     }
 
@@ -714,6 +743,15 @@ class SettingsRepository(private val context: Context) {
         context.probhatSettingsDataStore.edit { it[Keys.CONTEXT_ROW_HEIGHT_DP] = value.coerceIn(28, 52) }
     }
 
+    suspend fun setLandscapeHeightPercent(percent: Int) {
+        context.probhatSettingsDataStore.edit {
+            it[Keys.LANDSCAPE_HEIGHT_PERCENT] = percent.coerceIn(
+                KeyboardSettings.MIN_LANDSCAPE_HEIGHT_PERCENT,
+                KeyboardSettings.MAX_LANDSCAPE_HEIGHT_PERCENT
+            )
+        }
+    }
+
     // Language
     suspend fun setDefaultLanguage(language: KeyboardLanguage) {
         context.probhatSettingsDataStore.edit { it[Keys.DEFAULT_LANGUAGE] = language.name }
@@ -838,6 +876,8 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.SMART_SPACE_ENABLED)
             prefs.remove(Keys.SMART_SPACE_CLEAR_ENABLED)
             prefs.remove(Keys.SMART_ENTER_ENABLED)
+            prefs.remove(Keys.SMART_ENTER_LONG_PRESS_SEND_ENABLED)
+            prefs.remove(Keys.SMART_ENTER_LONG_PRESS_SEND_DURATION_MS)
             prefs.remove(Keys.PERSONALIZED_SUGGESTIONS_ENABLED)
             prefs.remove(Keys.AUTO_CORRECT_ENABLED)
             prefs.remove(Keys.AVAILABLE_LANGUAGE_ORDER)

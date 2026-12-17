@@ -421,6 +421,12 @@ class DictionaryRepository(
                 KeyboardLanguage.BENGALI -> normalizeBanglaForDict(candidateRaw)
             }
             if (candidate == normalized || candidate.length < 2) return
+            if (language == KeyboardLanguage.BENGALI &&
+                normalized.contains("\u09B0\u09CD\u200D\u09AF") &&
+                candidate.replace("\u09B0\u09CD\u09AF", "\u09B0\u09CD\u200D\u09AF") == normalized
+            ) {
+                return
+            }
             val dist = damerauLevenshtein(normalized, candidate)
             if (dist <= 0 || dist > maxDist) return
             if (kotlin.math.abs(candidate.length - normalized.length) > maxDist) return
@@ -747,9 +753,23 @@ class DictionaryRepository(
                 if (allUpper && word.length <= 5) return false
             } else {
                 val normalized = normalizeBanglaForDict(word)
-                for (ch in normalized) {
-                    if (ch.code !in 0x0980..0x09FF) return false
+                if (normalized.firstOrNull() == '\u200D' || normalized.lastOrNull() == '\u200D') {
+                    return false
                 }
+                var bengaliCount = 0
+                var prevWasZwj = false
+                for (ch in normalized) {
+                    if (ch == '\u200D') {
+                        if (prevWasZwj) return false
+                        prevWasZwj = true
+                    } else if (ch.code in 0x0980..0x09FF) {
+                        bengaliCount++
+                        prevWasZwj = false
+                    } else {
+                        return false
+                    }
+                }
+                if (bengaliCount < 3) return false
             }
             return true
         }

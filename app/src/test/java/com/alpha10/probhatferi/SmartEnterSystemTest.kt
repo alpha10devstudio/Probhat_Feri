@@ -342,4 +342,181 @@ class SmartEnterSystemTest {
             assertEquals(listOf("\n"), ic.committedTexts)
         }
     }
+
+    @Test
+    fun longPressToSendSettingsDefaultsAndBoundsAreExact() {
+        val defaults = KeyboardSettings()
+        assertTrue(defaults.smartEnterEnabled)
+        assertTrue(defaults.smartEnterLongPressSendEnabled)
+        assertEquals(700, defaults.smartEnterLongPressSendDurationMs)
+        assertEquals(300, KeyboardSettings.MIN_SMART_ENTER_LONG_PRESS_SEND_MS)
+        assertEquals(1500, KeyboardSettings.MAX_SMART_ENTER_LONG_PRESS_SEND_MS)
+        assertEquals(700, KeyboardSettings.DEFAULT_SMART_ENTER_LONG_PRESS_SEND_MS)
+    }
+
+    @Test
+    fun longPressToSendActivatesOnlyWhenEnterCreatesNewLineAndFieldRequiresSend() {
+        val helper = InputConnectionHelper()
+
+        // Multiline messaging composer with "Enter = New Line" (IME_FLAG_NO_ENTER_ACTION) + IME_ACTION_SEND
+        val messagingNewLineSend = EditorInputSnapshot(
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        )
+        assertEquals(
+            SmartEnterAction.DEFAULT_ENTER,
+            SmartEnterResolver.resolve(messagingNewLineSend, smartEnterEnabled = true).action
+        )
+        assertEquals(
+            EditorInfo.IME_ACTION_SEND,
+            SmartEnterResolver.resolveLongPressSendActionId(messagingNewLineSend, smartEnterEnabled = true)
+        )
+
+        val profile = helper.inspectSnapshot(messagingNewLineSend)
+        assertEquals(
+            EditorInfo.IME_ACTION_SEND,
+            profile.resolveLongPressSendActionId(smartEnterEnabled = true, longPressSendEnabled = true)
+        )
+
+        // Single tap creates New Line, while Long Press sends the message
+        val singleTapIc = RecordingInputConnection()
+        assertTrue(helper.sendEnterOrAction(singleTapIc.proxy, profile, smartEnterEnabled = true))
+        assertEquals(listOf("\n"), singleTapIc.committedTexts)
+        assertTrue(singleTapIc.performedActions.isEmpty())
+
+        val longPressIc = RecordingInputConnection()
+        assertTrue(
+            helper.sendLongPressEditorAction(
+                ic = longPressIc.proxy,
+                profile = profile,
+                smartEnterEnabled = true,
+                longPressSendEnabled = true
+            )
+        )
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), longPressIc.performedActions)
+        assertTrue(longPressIc.committedTexts.isEmpty())
+
+        // Incognito chat (NO_PERSONALIZED_LEARNING) with Enter=NewLine + Send must still work
+        val incognitoInfo = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEND or
+                EditorInfo.IME_FLAG_NO_ENTER_ACTION or
+                0x01000000
+        }
+        val incognitoProfile = helper.inspectEditor(incognitoInfo)
+        assertEquals(
+            EditorInfo.IME_ACTION_SEND,
+            incognitoProfile.resolveLongPressSendActionId(smartEnterEnabled = true, longPressSendEnabled = true)
+        )
+
+        // When single tap ALREADY sends (IME_ACTION_SEND without IME_FLAG_NO_ENTER_ACTION),
+        // Long Press to Send must NOT activate because Enter does not create a New Line.
+        val directSendSnapshot = EditorInputSnapshot(
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            imeOptions = EditorInfo.IME_ACTION_SEND
+        )
+        assertEquals(
+            SmartEnterAction.SEND,
+            SmartEnterResolver.resolve(directSendSnapshot, smartEnterEnabled = true).action
+        )
+        assertNull(
+            SmartEnterResolver.resolveLongPressSendActionId(directSendSnapshot, smartEnterEnabled = true)
+        )
+    }
+
+    @Test
+    fun longPressToSendIsBlockedOnNonMessagingFieldsAndWhenDisabled() {
+        val helper = InputConnectionHelper()
+
+        val disallowedSnapshots = listOf(
+            // Notes / Notepad / Plain multiline text
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                imeOptions = EditorInfo.IME_ACTION_NONE
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                imeOptions = EditorInfo.IME_ACTION_UNSPECIFIED
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or
+                    InputType.TYPE_TEXT_VARIATION_WEB_EDIT_TEXT or
+                    InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                imeOptions = EditorInfo.IME_ACTION_NONE
+            ),
+            // Non-send IME actions even with NO_ENTER_ACTION
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT,
+                imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT,
+                imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT,
+                imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            // Browser / URL / Email / Password / Filter / Number fields
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+                imeOptions = EditorInfo.IME_ACTION_GO
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+                imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER,
+                imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_NUMBER,
+                imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            )
+        )
+
+        disallowedSnapshots.forEach { snapshot ->
+            assertNull(SmartEnterResolver.resolveLongPressSendActionId(snapshot, smartEnterEnabled = true))
+            val profile = helper.inspectSnapshot(snapshot)
+            assertNull(profile.resolveLongPressSendActionId(smartEnterEnabled = true, longPressSendEnabled = true))
+        }
+
+        // Code Editor / Technical hint field must stay blocked even with SEND + NO_ENTER_ACTION
+        val codeEditorInfo = EditorInfo().apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            packageName = "com.termux"
+        }
+        val codeProfile = helper.inspectEditor(codeEditorInfo)
+        assertNull(codeProfile.resolveLongPressSendActionId(smartEnterEnabled = true, longPressSendEnabled = true))
+
+        // Disabled toggles must prevent Long Press to Send
+        val validMessaging = EditorInputSnapshot(
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        )
+        val validProfile = helper.inspectSnapshot(validMessaging)
+        assertNull(validProfile.resolveLongPressSendActionId(smartEnterEnabled = false, longPressSendEnabled = true))
+        assertNull(validProfile.resolveLongPressSendActionId(smartEnterEnabled = true, longPressSendEnabled = false))
+
+        val disabledIc = RecordingInputConnection()
+        assertFalse(
+            helper.sendLongPressEditorAction(
+                ic = disabledIc.proxy,
+                profile = validProfile,
+                smartEnterEnabled = true,
+                longPressSendEnabled = false
+            )
+        )
+        assertTrue(disabledIc.performedActions.isEmpty())
+    }
 }

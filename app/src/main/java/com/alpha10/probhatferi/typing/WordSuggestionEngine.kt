@@ -69,15 +69,7 @@ object WordSuggestionEngine {
     fun extractActivePrefix(textBeforeCursor: CharSequence?, language: KeyboardLanguage): String {
         if (textBeforeCursor.isNullOrEmpty()) return ""
         val str = textBeforeCursor.toString()
-        val sb = StringBuilder()
-        var idx = str.length - 1
-        while (idx >= 0) {
-            val ch = str[idx]
-            if (!isWordChar(ch, language)) break
-            sb.append(ch)
-            idx--
-        }
-        return sb.reverse().toString()
+        return readWordBackward(str, str.length - 1, language)
     }
 
     /**
@@ -104,9 +96,30 @@ object WordSuggestionEngine {
 
         if (!isWordChar(str[idx], language)) return ""
 
+        return readWordBackward(str, idx, language)
+    }
+
+    private fun readWordBackward(
+        str: String,
+        inclusiveEndIdx: Int,
+        language: KeyboardLanguage
+    ): String {
+        if (inclusiveEndIdx < 0 || str.isEmpty()) return ""
         val sb = StringBuilder()
-        while (idx >= 0 && isWordChar(str[idx], language)) {
-            sb.append(str[idx])
+        var idx = inclusiveEndIdx.coerceAtMost(str.length - 1)
+        while (idx >= 0) {
+            val ch = str[idx]
+            val accept = if (isWordChar(ch, language)) {
+                true
+            } else if (language == KeyboardLanguage.BENGALI && ch == '\u200D') {
+                // Allow ZWJ (U+200D) only when preceded by a Bengali letter/mark (e.g. র + ্ + ZWJ + য),
+                // preventing emoji ZWJ sequences from leaking into Bengali prefixes.
+                idx > 0 && isBengaliLetterOrMark(str[idx - 1])
+            } else {
+                false
+            }
+            if (!accept) break
+            sb.append(ch)
             idx--
         }
         return sb.reverse().toString()
@@ -347,15 +360,17 @@ object WordSuggestionEngine {
         }
     }
 
+    private fun isBengaliLetterOrMark(ch: Char): Boolean {
+        val code = ch.code
+        return code in 0x0980..0x09FF &&
+            code !in 0x09E6..0x09EF &&
+            ch != '।' &&
+            ch != '॥'
+    }
+
     private fun isWordChar(ch: Char, language: KeyboardLanguage): Boolean {
         return when (language) {
-            KeyboardLanguage.BENGALI -> {
-                val code = ch.code
-                code in 0x0980..0x09FF &&
-                    code !in 0x09E6..0x09EF &&
-                    ch != '।' &&
-                    ch != '॥'
-            }
+            KeyboardLanguage.BENGALI -> isBengaliLetterOrMark(ch)
             KeyboardLanguage.ENGLISH -> ch in 'a'..'z' || ch in 'A'..'Z' || ch == '\''
         }
     }

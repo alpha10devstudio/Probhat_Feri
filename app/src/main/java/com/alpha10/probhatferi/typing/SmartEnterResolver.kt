@@ -149,4 +149,72 @@ object SmartEnterResolver {
             else -> SmartEnterResolution()
         }
     }
+
+    /**
+     * Resolves an optional Long-Press-to-Send editor action ID strictly when BOTH conditions hold
+     * on the same input field:
+     * 1. Single-tap Enter resolves to DEFAULT_ENTER (inserts New Line / Line Break).
+     * 2. The same input field explicitly declares Message Send capability (IME_ACTION_SEND),
+     *    excluding non-messaging fields (password, OTP, number/phone, email/URL, search/filter,
+     *    technical/code editors, notes/notepad, plain text, or fields where single tap already sends).
+     */
+    fun resolveLongPressSendActionId(
+        info: EditorInfo?,
+        smartEnterEnabled: Boolean,
+        longPressSendEnabled: Boolean = true,
+        isDisallowedField: Boolean = false
+    ): Int? {
+        return resolveLongPressSendActionId(
+            snapshot = fromEditorInfo(info),
+            smartEnterEnabled = smartEnterEnabled,
+            longPressSendEnabled = longPressSendEnabled,
+            isDisallowedField = isDisallowedField
+        )
+    }
+
+    fun resolveLongPressSendActionId(
+        snapshot: EditorInputSnapshot?,
+        smartEnterEnabled: Boolean,
+        longPressSendEnabled: Boolean = true,
+        isDisallowedField: Boolean = false
+    ): Int? {
+        if (!smartEnterEnabled || !longPressSendEnabled || isDisallowedField || snapshot == null) {
+            return null
+        }
+
+        // Condition 1: Single-tap Enter must create a New Line / Line Break.
+        val singleTap = resolve(snapshot, smartEnterEnabled = true)
+        if (singleTap.action != SmartEnterAction.DEFAULT_ENTER || singleTap.executesEditorAction) {
+            return null
+        }
+
+        // Never activate on password, number/phone, email/URL, browser URI, or filter/search fields.
+        val klass = snapshot.inputType and InputType.TYPE_MASK_CLASS
+        val variation = snapshot.inputType and InputType.TYPE_MASK_VARIATION
+        if (klass == InputType.TYPE_CLASS_NUMBER || klass == InputType.TYPE_CLASS_PHONE) {
+            return null
+        }
+        if (klass == InputType.TYPE_CLASS_TEXT && (
+                variation == InputType.TYPE_TEXT_VARIATION_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_PASSWORD ||
+                    variation == InputType.TYPE_TEXT_VARIATION_URI ||
+                    variation == InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS ||
+                    variation == InputType.TYPE_TEXT_VARIATION_WEB_EMAIL_ADDRESS ||
+                    variation == InputType.TYPE_TEXT_VARIATION_FILTER
+                )
+        ) {
+            return null
+        }
+
+        // Condition 2: The same field must explicitly declare Message Send (IME_ACTION_SEND).
+        val imeAction = snapshot.imeOptions and EditorInfo.IME_MASK_ACTION
+        val hasSendAction = imeAction == EditorInfo.IME_ACTION_SEND ||
+            snapshot.actionId == EditorInfo.IME_ACTION_SEND
+        if (!hasSendAction) {
+            return null
+        }
+
+        return EditorInfo.IME_ACTION_SEND
+    }
 }

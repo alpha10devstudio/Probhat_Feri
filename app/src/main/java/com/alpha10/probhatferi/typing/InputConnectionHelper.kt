@@ -32,6 +32,7 @@ class InputConnectionHelper {
         val customActionId: Int = 0,
         val hasEnterAction: Boolean = false,
         val smartEnter: SmartEnterResolution = SmartEnterResolution(),
+        val longPressSendActionId: Int? = null,
         val inputType: Int = 0,
         val isTechnicalOrCodeField: Boolean = false,
         val packageName: String? = null
@@ -45,8 +46,26 @@ class InputConnectionHelper {
         val allowAutoCorrect: Boolean
             get() = !isSensitive
 
+        val isLongPressSendDisallowedField: Boolean
+            get() = isPassword ||
+                isNumberOrPhone ||
+                isEmailOrUrl ||
+                isOtpPinOrCard ||
+                isTechnicalOrCodeField ||
+                CodeContextDetector.isVerifiedCodeEditorPackage(packageName)
+
         fun resolveSmartEnter(smartEnterEnabled: Boolean): SmartEnterResolution {
             return if (smartEnterEnabled) smartEnter else SmartEnterResolution()
+        }
+
+        fun resolveLongPressSendActionId(
+            smartEnterEnabled: Boolean,
+            longPressSendEnabled: Boolean = true
+        ): Int? {
+            if (!smartEnterEnabled || !longPressSendEnabled || isLongPressSendDisallowedField) {
+                return null
+            }
+            return longPressSendActionId
         }
 
         fun toDotEditorContext(): DotEditorContext {
@@ -176,7 +195,19 @@ class InputConnectionHelper {
         }.lowercase(Locale.US)
 
         val isOtpPinOrCard = containsSensitiveFieldHint(hintBlob)
-        val isTechnicalOrCode = containsTechnicalFieldHint(hintBlob, packageName = null)
+        val isTechnicalOrCode = containsTechnicalFieldHint(hintBlob, packageName = info.packageName)
+        val isDisallowedForLongPressSend = isPassword ||
+            isNumberOrPhone ||
+            isEmailOrUrl ||
+            isOtpPinOrCard ||
+            isTechnicalOrCode ||
+            CodeContextDetector.isVerifiedCodeEditorPackage(info.packageName)
+        val longPressSendActionId = SmartEnterResolver.resolveLongPressSendActionId(
+            info = info,
+            smartEnterEnabled = true,
+            longPressSendEnabled = true,
+            isDisallowedField = isDisallowedForLongPressSend
+        )
 
         return EditorProfile(
             isPassword = isPassword,
@@ -189,6 +220,7 @@ class InputConnectionHelper {
             customActionId = info.actionId,
             hasEnterAction = smartEnter.executesEditorAction,
             smartEnter = smartEnter,
+            longPressSendActionId = longPressSendActionId,
             inputType = inputType,
             isTechnicalOrCodeField = isTechnicalOrCode,
             packageName = info.packageName
@@ -218,6 +250,13 @@ class InputConnectionHelper {
             (inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
         val action = snapshot.imeOptions and EditorInfo.IME_MASK_ACTION
         val smartEnter = SmartEnterResolver.resolve(snapshot, smartEnterEnabled = true)
+        val isDisallowedForLongPressSend = isPassword || isNumberOrPhone || isEmailOrUrl
+        val longPressSendActionId = SmartEnterResolver.resolveLongPressSendActionId(
+            snapshot = snapshot,
+            smartEnterEnabled = true,
+            longPressSendEnabled = true,
+            isDisallowedField = isDisallowedForLongPressSend
+        )
         return EditorProfile(
             isPassword = isPassword,
             isNumberOrPhone = isNumberOrPhone,
@@ -227,6 +266,7 @@ class InputConnectionHelper {
             customActionId = snapshot.actionId,
             hasEnterAction = smartEnter.executesEditorAction,
             smartEnter = smartEnter,
+            longPressSendActionId = longPressSendActionId,
             inputType = inputType,
             isTechnicalOrCodeField = false
         )
@@ -911,6 +951,23 @@ class InputConnectionHelper {
             } else {
                 ic.commitText("\n", 1)
             }
+        }.getOrDefault(false)
+    }
+
+    fun sendLongPressEditorAction(
+        ic: InputConnection?,
+        profile: EditorProfile,
+        smartEnterEnabled: Boolean = true,
+        longPressSendEnabled: Boolean = true
+    ): Boolean {
+        if (ic == null) return false
+        val actionId = profile.resolveLongPressSendActionId(
+            smartEnterEnabled = smartEnterEnabled,
+            longPressSendEnabled = longPressSendEnabled
+        ) ?: return false
+        clearSmartSpaceTransientState()
+        return runCatching {
+            ic.performEditorAction(actionId)
         }.getOrDefault(false)
     }
 

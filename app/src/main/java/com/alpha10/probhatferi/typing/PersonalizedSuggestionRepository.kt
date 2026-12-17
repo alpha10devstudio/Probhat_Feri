@@ -522,12 +522,24 @@ class PersonalizedMemoryStore(initialJson: String? = null) {
                 }
             }
             return if (language == KeyboardLanguage.BENGALI) {
-                word.all { ch ->
-                    val code = ch.code
-                    code in 0x0980..0x09FF &&
-                        code !in 0x09E6..0x09EF &&
-                        ch != '।' && ch != '॥'
+                if (word.startsWith('\u200D') || word.endsWith('\u200D')) return false
+                var bengaliCount = 0
+                var prevWasZwj = false
+                for (ch in word) {
+                    if (ch == '\u200D') {
+                        if (prevWasZwj) return false
+                        prevWasZwj = true
+                    } else {
+                        val code = ch.code
+                        val isBn = code in 0x0980..0x09FF &&
+                            code !in 0x09E6..0x09EF &&
+                            ch != '।' && ch != '॥'
+                        if (!isBn) return false
+                        bengaliCount++
+                        prevWasZwj = false
+                    }
                 }
+                bengaliCount >= minLength
             } else {
                 if (word.startsWith('\'') || word.endsWith('\'')) return false
                 var letterCount = 0

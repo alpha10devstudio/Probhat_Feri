@@ -543,4 +543,113 @@ class DictionaryAndSuggestionTest {
         // Verified words (>= 100,015) remain strictly protected even when target is >= 120,000
         assertNull(repo.findAutoCorrection("করেছ", KeyboardLanguage.BENGALI))
     }
+
+    // 16. Bengali র + ্ + য (ZWJ) Word Prefix Detection, Suggestions, Personalized Learning & Autocorrect Guard
+    @Test
+    fun scenario16_raHasantaYaZwjWorksAcrossSuggestionsPersonalizedLearningAndAutoCorrect() {
+        val raYa = "\u09B0\u09CD\u200D\u09AF"
+        val raYam = "\u09B0\u09CD\u200D\u09AF\u09BE\u09AE" // র‍্যাম
+        val raYak = "\u09B0\u09CD\u200D\u09AF\u09BE\u0995" // র‍্যাক
+        val raYali = "\u09B0\u09CD\u200D\u09AF\u09BE\u09B2\u09BF" // র‍্যালি
+        val raYab = "\u09B0\u09CD\u200D\u09AF\u09BE\u09AC" // র‍্যাব
+        val raYabNoZwj = "\u09B0\u09CD\u09AF\u09BE\u09AC"
+
+        // 1. Prefix extraction preserves full word across ZWJ (never breaks at \u200D to "যাম")
+        assertEquals(raYa, WordSuggestionEngine.extractActivePrefix(raYa, KeyboardLanguage.BENGALI))
+        assertEquals(raYam, WordSuggestionEngine.extractActivePrefix(raYam, KeyboardLanguage.BENGALI))
+        assertEquals(raYam, WordSuggestionEngine.extractActivePrefix("আমার $raYam", KeyboardLanguage.BENGALI))
+        assertEquals(
+            "আমার",
+            WordSuggestionEngine.extractPreviousWordBeforeActivePrefix("আমার $raYam", KeyboardLanguage.BENGALI)
+        )
+        assertEquals(
+            raYam,
+            WordSuggestionEngine.extractPreviousWordBeforeActivePrefix("$raYam ", KeyboardLanguage.BENGALI)
+        )
+
+        // 2. Emoji ZWJ sequences do NOT leak \u200D into Bengali prefixes
+        assertEquals("", WordSuggestionEngine.extractActivePrefix("👨\u200D👩", KeyboardLanguage.BENGALI))
+        assertEquals("ক", WordSuggestionEngine.extractActivePrefix("👨\u200Dক", KeyboardLanguage.BENGALI))
+
+        // 3. Dictionary suggestions NEVER match "যামিনী"/"যামী" when cursor has "র‍্যাম"
+        val syntheticRepo = DictionaryRepository(
+            openStream = { path ->
+                when (path) {
+                    DictionaryRepository.BANGLA_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["09AF","09B0"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    DictionaryRepository.BANGLA_AUTOCORRECT_INDEX_ASSET_PATH ->
+                        ByteArrayInputStream("""{"meta":{"files":["09B0"]}}""".toByteArray(StandardCharsets.UTF_8))
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/09AF.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "exact":{"যামিনী":150000,"যামী":140000,"যামাখশারী":130000},
+                                "prefix":{"যাম":["যামিনী","যামী","যামাখশারী"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_OUT_DIR}/09B0.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "exact":{"$raYabNoZwj":180000,"$raYam":125000,"$raYak":120000,"$raYali":130000},
+                                "prefix":{"${raYa}":["$raYali","$raYam","$raYak"],"$raYam":["$raYam"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/09B0.json" ->
+                        ByteArrayInputStream(
+                            """{
+                                "autocorrect":{"$raYab":["$raYabNoZwj"]}
+                            }""".toByteArray(StandardCharsets.UTF_8)
+                        )
+                    else -> null
+                }
+            },
+            asyncExecutor = null
+        )
+        assertTrue(syntheticRepo.loadBanglaShardBlocking("09AF"))
+        assertTrue(syntheticRepo.loadBanglaShardBlocking("09B0"))
+        assertTrue(syntheticRepo.loadBanglaAutocorrectShardBlocking("09B0"))
+
+        val store = PersonalizedMemoryStore()
+        WordSuggestionEngine.attachRepositories(syntheticRepo, store)
+
+        val suggestionsForRaYaa = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = "${raYa}\u09BE",
+            language = KeyboardLanguage.BENGALI,
+            limit = 3
+        )
+        assertFalse(suggestionsForRaYaa.contains("যামিনী"))
+        assertFalse(suggestionsForRaYaa.contains("যামী"))
+        assertTrue(suggestionsForRaYaa.contains(raYam))
+        assertTrue(suggestionsForRaYaa.contains(raYali))
+
+        val suggestionsForRaYam = WordSuggestionEngine.suggestContextual(
+            textBeforeCursor = raYam,
+            language = KeyboardLanguage.BENGALI,
+            limit = 3
+        )
+        assertFalse(suggestionsForRaYam.contains("যামিনী"))
+        assertFalse(suggestionsForRaYam.contains("যামী"))
+        assertFalse(suggestionsForRaYam.contains("যামাখশারী"))
+
+        // 4. Autocorrect permits valid র‍্য words and NEVER strips ZWJ into corpus-unjoined র‍্যাব
+        assertTrue(DictionaryRepository.isEligibleForAutoCorrect(raYam, KeyboardLanguage.BENGALI))
+        assertTrue(DictionaryRepository.isEligibleForAutoCorrect(raYab, KeyboardLanguage.BENGALI))
+        assertFalse(DictionaryRepository.isEligibleForAutoCorrect("\u200Dকখ", KeyboardLanguage.BENGALI))
+        assertFalse(DictionaryRepository.isEligibleForAutoCorrect("ক\u200D\u200Dখ", KeyboardLanguage.BENGALI))
+        assertNull(syntheticRepo.findAutoCorrection(raYab, KeyboardLanguage.BENGALI))
+
+        // 5. Suggestion tap replacement removes the full active prefix cleanly (no orphan "র\u09CD\u200D")
+        val partialPrefix = WordSuggestionEngine.extractActivePrefix("${raYa}\u09BE", KeyboardLanguage.BENGALI)
+        assertEquals("${raYa}\u09BE", partialPrefix)
+        val buffer = StringBuilder("আমার $partialPrefix")
+        buffer.replace(buffer.length - partialPrefix.length, buffer.length, raYali)
+        assertEquals("আমার $raYali", buffer.toString())
+
+        // 6. Personalized store learns, serializes, predicts prefix, and predicts next word after র‍্যাম
+        assertTrue(store.recordCommittedWord(raYam, "আমার", KeyboardLanguage.BENGALI, 1000L))
+        assertTrue(store.recordCommittedWord(raYali, raYam, KeyboardLanguage.BENGALI, 2000L))
+        val restored = PersonalizedMemoryStore(store.toJsonString())
+        assertTrue(restored.isKnownUserWord(raYam, KeyboardLanguage.BENGALI))
+        assertEquals(listOf(raYam), restored.suggestPrefix(raYam.take(5), KeyboardLanguage.BENGALI, 3))
+        assertEquals(listOf(raYali), restored.suggestNextWords(raYam, KeyboardLanguage.BENGALI, 3, includePersonalized = true))
+    }
 }

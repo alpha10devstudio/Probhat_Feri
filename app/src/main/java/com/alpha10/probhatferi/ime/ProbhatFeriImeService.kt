@@ -138,7 +138,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                 dictionaryRepository.preloadBaseAsync(settings.autoCorrectEnabled)
                 binding?.probhatKeyboardView?.let { kbView ->
                     kbView.updateSettings(settings, isSystemDarkMode())
-                    kbView.setSmartEnterAction(effectiveSmartEnterAction())
+                    syncSmartEnterState(kbView)
                 }
                 if (voiceDisabledNow && voiceSessionGuard.isSessionActive) {
                     stopVoiceSession(clearStatus = true)
@@ -173,7 +173,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         rootBinding.probhatKeyboardView.updateSettings(currentSettings, isSystemDarkMode())
         rootBinding.probhatKeyboardView.setClipboardEntries(latestClipboardItems)
         rootBinding.probhatKeyboardView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
-        rootBinding.probhatKeyboardView.setSmartEnterAction(effectiveSmartEnterAction())
+        syncSmartEnterState(rootBinding.probhatKeyboardView)
         scheduleRefreshSuggestions()
         return rootBinding.root
     }
@@ -187,7 +187,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
         lastSuggestionFingerprint = null
         editorProfile = inputHelper.inspectEditor(attribute)
-        binding?.probhatKeyboardView?.setSmartEnterAction(effectiveSmartEnterAction())
+        syncSmartEnterState(binding?.probhatKeyboardView)
     }
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
@@ -202,7 +202,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         }
         kbView.updateSettings(currentSettings, isSystemDarkMode())
         kbView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
-        kbView.setSmartEnterAction(effectiveSmartEnterAction())
+        syncSmartEnterState(kbView)
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
             kbView.setLanguage(KeyboardLanguage.ENGLISH)
         }
@@ -236,6 +236,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         super.onWindowHidden()
         stopVoiceSession(clearStatus = true)
         binding?.probhatKeyboardView?.resetToMainPanel(forceRender = false)
+    }
+
+    override fun onEvaluateFullscreenMode(): Boolean = false
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        binding?.probhatKeyboardView?.onHostConfigurationChanged(isSystemDarkMode())
     }
 
     override fun onUpdateSelection(
@@ -438,8 +445,39 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         scheduleRefreshSuggestions()
     }
 
+    override fun onLongPressSend() {
+        stopVoiceIfActive()
+        if (effectiveLongPressSendActionId() == null) return
+        val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+        handleWordBoundaryBeforeCommit(
+            language = lang,
+            boundaryText = ""
+        )
+        inputHelper.sendLongPressEditorAction(
+            ic = currentInputConnection,
+            profile = editorProfile,
+            smartEnterEnabled = currentSettings.smartEnterEnabled,
+            longPressSendEnabled = currentSettings.smartEnterLongPressSendEnabled
+        )
+        syncNumericDisplayFromEditor()
+        scheduleRefreshSuggestions()
+    }
+
+    private fun syncSmartEnterState(kbView: ProbhatKeyboardView?) {
+        kbView ?: return
+        kbView.setSmartEnterAction(effectiveSmartEnterAction())
+        kbView.setLongPressSendActionId(effectiveLongPressSendActionId())
+    }
+
     private fun effectiveSmartEnterAction(): SmartEnterAction {
         return editorProfile.resolveSmartEnter(currentSettings.smartEnterEnabled).action
+    }
+
+    private fun effectiveLongPressSendActionId(): Int? {
+        return editorProfile.resolveLongPressSendActionId(
+            smartEnterEnabled = currentSettings.smartEnterEnabled,
+            longPressSendEnabled = currentSettings.smartEnterLongPressSendEnabled
+        )
     }
 
     override fun onShiftSelectionCaseRequested(): Boolean {
