@@ -23,17 +23,31 @@ jobs:
           java-version: '17'
 
       - name: Configure Android SDK (platform 34 & licenses)
+        id: configure_sdk
         run: |
-          SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
-          echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
-          SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
-          if [ -n "$SDKMANAGER" ]; then
-            yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
-            "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
-          fi
+          set -o pipefail
+          LOG_DIR="${{ runner.temp }}/ci-logs"
+          mkdir -p "$LOG_DIR"
+          {
+            set +e
+            (
+              set -e
+              SDK_ROOT="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+              echo "ANDROID_HOME=$SDK_ROOT" >> "$GITHUB_ENV"
+              echo "ANDROID_SDK_ROOT=$SDK_ROOT" >> "$GITHUB_ENV"
+              SDKMANAGER=$(find "$SDK_ROOT/cmdline-tools" -name sdkmanager -type f 2>/dev/null | head -n 1)
+              if [ -n "$SDKMANAGER" ]; then
+                yes | "$SDKMANAGER" --licenses >/dev/null 2>&1 || true
+                "$SDKMANAGER" "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+              fi
+            )
+            rc=$?
+            echo "$rc" > "$LOG_DIR/01_configure_sdk.rc"
+            exit "$rc"
+          } 2>&1 | tee "$LOG_DIR/01_configure_sdk.log"
 
       - name: Set up Gradle
+        id: setup_gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.7
@@ -46,72 +60,145 @@ jobs:
           KEY_ALIAS_VAL: ${{ secrets.KEY_ALIAS }}
           KEY_PWD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PWD" ] && [ -n "$KEY_ALIAS_VAL" ] && [ -n "$KEY_PWD" ]; then
-            echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > "${{ runner.temp }}/release-keystore.jks"
-            echo "ANDROID_KEYSTORE_PATH=${{ runner.temp }}/release-keystore.jks" >> "$GITHUB_ENV"
-            echo "KEYSTORE_PASSWORD=$KEYSTORE_PWD" >> "$GITHUB_ENV"
-            echo "KEY_ALIAS=$KEY_ALIAS_VAL" >> "$GITHUB_ENV"
-            echo "KEY_PASSWORD=$KEY_PWD" >> "$GITHUB_ENV"
-            echo "has_keystore=true" >> "$GITHUB_OUTPUT"
-            echo "Release signing keystore prepared."
-          else
-            echo "has_keystore=false" >> "$GITHUB_OUTPUT"
-            echo "Signing secrets unavailable (e.g. fork PR). Building with default debug keystore."
-          fi
+          set -o pipefail
+          LOG_DIR="${{ runner.temp }}/ci-logs"
+          mkdir -p "$LOG_DIR"
+          {
+            set +e
+            (
+              set -e
+              if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PWD" ] && [ -n "$KEY_ALIAS_VAL" ] && [ -n "$KEY_PWD" ]; then
+                echo "$KEYSTORE_B64" | tr -d '\n\r ' | base64 -d > "${{ runner.temp }}/release-keystore.jks"
+                echo "ANDROID_KEYSTORE_PATH=${{ runner.temp }}/release-keystore.jks" >> "$GITHUB_ENV"
+                echo "KEYSTORE_PASSWORD=$KEYSTORE_PWD" >> "$GITHUB_ENV"
+                echo "KEY_ALIAS=$KEY_ALIAS_VAL" >> "$GITHUB_ENV"
+                echo "KEY_PASSWORD=$KEY_PWD" >> "$GITHUB_ENV"
+                echo "has_keystore=true" >> "$GITHUB_OUTPUT"
+                echo "Release signing keystore prepared."
+              else
+                echo "has_keystore=false" >> "$GITHUB_OUTPUT"
+                echo "Signing secrets unavailable (e.g. fork PR). Building with default debug keystore."
+              fi
+            )
+            rc=$?
+            echo "$rc" > "$LOG_DIR/02_keystore.rc"
+            exit "$rc"
+          } 2>&1 | tee "$LOG_DIR/02_keystore.log"
 
       - name: Ensure Offline Dictionary Assets
+        id: dict_assets
         run: |
-          DICT_DIR="app/src/main/assets/probhatferi_dict"
-          JSON_COUNT=$(find "$DICT_DIR" -name '*.json' 2>/dev/null | wc -l || echo 0)
-          if [ ! -f "$DICT_DIR/bangla/out/index.json" ] || \
-             [ ! -f "$DICT_DIR/bangla/out/autocorrect/index.json" ] || \
-             [ ! -f "$DICT_DIR/english/out/index.json" ] || \
-             [ ! -f "$DICT_DIR/english/out/autocorrect/index.json" ] || \
-             [ "$JSON_COUNT" -lt 184 ]; then
-            echo "Dictionary shard assets incomplete ($JSON_COUNT/184); restoring from ca431b06bd8f5d6e2ed9e52f00983fffdf56481e..."
-            DICT_REF="ca431b06bd8f5d6e2ed9e52f00983fffdf56481e"
-            if ! (git fetch --depth=1 origin "$DICT_REF" 2>/dev/null && git restore --source=FETCH_HEAD --worktree -- "$DICT_DIR"); then
-              curl -fsSL "https://codeload.github.com/alpha10devstudio/Probhat_Feri/tar.gz/$DICT_REF" | \
-                tar -xz --strip-components=1 -C . "Probhat_Feri-$DICT_REF/$DICT_DIR"
-            fi
-          fi
-          test -f "$DICT_DIR/bangla/out/index.json"
-          test -f "$DICT_DIR/english/out/index.json"
-          FINAL_COUNT=$(find "$DICT_DIR" -name '*.json' | wc -l)
-          echo "Verified dictionary shards: $FINAL_COUNT files"
-          test "$FINAL_COUNT" -ge 184
+          set -o pipefail
+          LOG_DIR="${{ runner.temp }}/ci-logs"
+          mkdir -p "$LOG_DIR"
+          {
+            set +e
+            (
+              set -e
+              DICT_DIR="app/src/main/assets/probhatferi_dict"
+              JSON_COUNT=$(find "$DICT_DIR" -name '*.json' 2>/dev/null | wc -l || echo 0)
+              if [ ! -f "$DICT_DIR/bangla/out/index.json" ] || \
+                 [ ! -f "$DICT_DIR/bangla/out/autocorrect/index.json" ] || \
+                 [ ! -f "$DICT_DIR/english/out/index.json" ] || \
+                 [ ! -f "$DICT_DIR/english/out/autocorrect/index.json" ] || \
+                 [ "$JSON_COUNT" -lt 184 ]; then
+                echo "Dictionary shard assets incomplete ($JSON_COUNT/184); restoring from ca431b06bd8f5d6e2ed9e52f00983fffdf56481e..."
+                DICT_REF="ca431b06bd8f5d6e2ed9e52f00983fffdf56481e"
+                if ! (git fetch --depth=1 origin "$DICT_REF" 2>/dev/null && git restore --source=FETCH_HEAD --worktree -- "$DICT_DIR"); then
+                  curl -fsSL "https://codeload.github.com/alpha10devstudio/Probhat_Feri/tar.gz/$DICT_REF" | \
+                    tar -xz --strip-components=1 -C . "Probhat_Feri-$DICT_REF/$DICT_DIR"
+                fi
+              fi
+              test -f "$DICT_DIR/bangla/out/index.json"
+              test -f "$DICT_DIR/english/out/index.json"
+              FINAL_COUNT=$(find "$DICT_DIR" -name '*.json' | wc -l)
+              echo "Verified dictionary shards: $FINAL_COUNT files"
+              test "$FINAL_COUNT" -ge 184
+            )
+            rc=$?
+            echo "$rc" > "$LOG_DIR/03_dict_assets.rc"
+            exit "$rc"
+          } 2>&1 | tee "$LOG_DIR/03_dict_assets.log"
 
       - name: Ensure Gradle Wrapper and Run Unit Tests
+        id: unit_tests
         run: |
-          if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
-            gradle wrapper --gradle-version 8.7
-          fi
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest --no-daemon --stacktrace
+          set -o pipefail
+          LOG_DIR="${{ runner.temp }}/ci-logs"
+          mkdir -p "$LOG_DIR"
+          {
+            set +e
+            (
+              set -e
+              if [ ! -f gradle/wrapper/gradle-wrapper.jar ]; then
+                gradle wrapper --gradle-version 8.7
+              fi
+              chmod +x gradlew
+              ./gradlew testDebugUnitTest --no-daemon --console=plain
+            )
+            rc=$?
+            echo "$rc" > "$LOG_DIR/04_unit_tests.rc"
+            exit "$rc"
+          } 2>&1 | tee "$LOG_DIR/04_unit_tests.log"
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        id: build_debug
+        run: |
+          set -o pipefail
+          LOG_DIR="${{ runner.temp }}/ci-logs"
+          mkdir -p "$LOG_DIR"
+          {
+            set +e
+            ./gradlew assembleDebug --no-daemon --console=plain
+            rc=$?
+            echo "$rc" > "$LOG_DIR/05_build_debug.rc"
+            exit "$rc"
+          } 2>&1 | tee "$LOG_DIR/05_build_debug.log"
 
       - name: Build Signed Release APK
+        id: build_release
         if: steps.keystore.outputs.has_keystore == 'true'
-        run: ./gradlew assembleRelease --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          LOG_DIR="${{ runner.temp }}/ci-logs"
+          mkdir -p "$LOG_DIR"
+          {
+            set +e
+            ./gradlew assembleRelease --no-daemon --console=plain
+            rc=$?
+            echo "$rc" > "$LOG_DIR/06_build_release.rc"
+            exit "$rc"
+          } 2>&1 | tee "$LOG_DIR/06_build_release.log"
 
       - name: Verify APK outputs
+        id: verify_apks
         run: |
-          DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
-          if [ ! -f "$DEBUG_APK" ]; then
-            echo "Debug APK not found at $DEBUG_APK"
-            exit 1
-          fi
-          ls -lh "$DEBUG_APK"
-          if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
-            RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
-            if [ ! -f "$RELEASE_APK" ]; then
-              echo "Release APK not found at $RELEASE_APK"
-              exit 1
-            fi
-            ls -lh "$RELEASE_APK"
-          fi
+          set -o pipefail
+          LOG_DIR="${{ runner.temp }}/ci-logs"
+          mkdir -p "$LOG_DIR"
+          {
+            set +e
+            (
+              set -e
+              DEBUG_APK="app/build/outputs/apk/debug/app-debug.apk"
+              if [ ! -f "$DEBUG_APK" ]; then
+                echo "Debug APK not found at $DEBUG_APK"
+                exit 1
+              fi
+              ls -lh "$DEBUG_APK"
+              if [ "${{ steps.keystore.outputs.has_keystore }}" = "true" ]; then
+                RELEASE_APK="app/build/outputs/apk/release/app-release.apk"
+                if [ ! -f "$RELEASE_APK" ]; then
+                  echo "Release APK not found at $RELEASE_APK"
+                  exit 1
+                fi
+                ls -lh "$RELEASE_APK"
+              fi
+            )
+            rc=$?
+            echo "$rc" > "$LOG_DIR/07_verify_apks.rc"
+            exit "$rc"
+          } 2>&1 | tee "$LOG_DIR/07_verify_apks.log"
 
       - name: Upload Debug APK Artifact
         uses: actions/upload-artifact@v4
@@ -133,3 +220,459 @@ jobs:
       - name: Clean up temporary keystore
         if: always()
         run: rm -f "${{ runner.temp }}/release-keystore.jks"
+
+      - name: Generate GitHub Actions Error Report
+        if: always()
+        env:
+          WORKFLOW_NAME: ${{ github.workflow }}
+          BRANCH_NAME: ${{ github.ref_name || github.ref }}
+          JOB_STATUS: ${{ job.status }}
+          WORKSPACE_DIR: ${{ github.workspace }}
+          LOG_DIR: ${{ runner.temp }}/ci-logs
+          OUTCOME_CONFIGURE_SDK: ${{ steps.configure_sdk.outcome }}
+          OUTCOME_SETUP_GRADLE: ${{ steps.setup_gradle.outcome }}
+          OUTCOME_KEYSTORE: ${{ steps.keystore.outcome }}
+          OUTCOME_DICT_ASSETS: ${{ steps.dict_assets.outcome }}
+          OUTCOME_UNIT_TESTS: ${{ steps.unit_tests.outcome }}
+          OUTCOME_BUILD_DEBUG: ${{ steps.build_debug.outcome }}
+          OUTCOME_BUILD_RELEASE: ${{ steps.build_release.outcome }}
+          OUTCOME_VERIFY_APKS: ${{ steps.verify_apks.outcome }}
+        run: |
+          python3 - <<'PY'
+          import glob
+          import os
+          import re
+          import xml.etree.ElementTree as ET
+
+
+          def main():
+              workflow_name = os.environ.get("WORKFLOW_NAME") or "N/A"
+              branch_name = os.environ.get("BRANCH_NAME") or "N/A"
+              job_status = (os.environ.get("JOB_STATUS") or "").lower()
+              workspace_dir = os.environ.get("WORKSPACE_DIR") or os.getcwd()
+              log_dir = os.environ.get("LOG_DIR") or ""
+
+              step_defs = [
+                  ("01_configure_sdk", "Configure Android SDK (platform 34 & licenses)", os.environ.get("OUTCOME_CONFIGURE_SDK", "")),
+                  ("setup_gradle", "Set up Gradle", os.environ.get("OUTCOME_SETUP_GRADLE", "")),
+                  ("02_keystore", "Prepare Release Keystore (if secrets configured)", os.environ.get("OUTCOME_KEYSTORE", "")),
+                  ("03_dict_assets", "Ensure Offline Dictionary Assets", os.environ.get("OUTCOME_DICT_ASSETS", "")),
+                  ("04_unit_tests", "Ensure Gradle Wrapper and Run Unit Tests", os.environ.get("OUTCOME_UNIT_TESTS", "")),
+                  ("05_build_debug", "Build Debug APK", os.environ.get("OUTCOME_BUILD_DEBUG", "")),
+                  ("06_build_release", "Build Signed Release APK", os.environ.get("OUTCOME_BUILD_RELEASE", "")),
+                  ("07_verify_apks", "Verify APK outputs", os.environ.get("OUTCOME_VERIFY_APKS", "")),
+              ]
+
+              # Map bare filenames (e.g. DictionaryAndSuggestionTest.kt) to repo-relative paths
+              filename_map = {}
+              for root_dir in ("app/src", "src"):
+                  if os.path.isdir(root_dir):
+                      for cur_root, _, files in os.walk(root_dir):
+                          for fname in files:
+                              rel = os.path.relpath(os.path.join(cur_root, fname), ".").replace("\\", "/")
+                              filename_map.setdefault(fname, rel)
+
+              def normalize_path(raw_path: str) -> str:
+                  if not raw_path:
+                      return "N/A"
+                  p = raw_path.strip()
+                  if p.startswith("file://"):
+                      p = p[7:]
+                  ws = workspace_dir.rstrip("/") + "/"
+                  if ws != "/" and p.startswith(ws):
+                      p = p[len(ws):]
+                  cwd_prefix = os.getcwd().rstrip("/") + "/"
+                  if cwd_prefix != "/" and p.startswith(cwd_prefix):
+                      p = p[len(cwd_prefix):]
+                  if p.startswith("/app/"):
+                      p = p[len("/app/"):]
+                  if "/" not in p and p in filename_map:
+                      p = filename_map[p]
+                  return p or "N/A"
+
+              errors = []
+              warnings = []
+              seen_errors = set()
+              seen_warnings = set()
+              captured_test_names = set()
+
+              def add_error(kind, file_path="N/A", line_no="N/A", message="N/A", step_name="N/A", task="N/A", cause="N/A"):
+                  if kind == "BUILD FAILURE":
+                      key = (kind, task, message, cause)
+                      if key in seen_errors:
+                          return
+                      seen_errors.add(key)
+                      errors.append({
+                          "kind": kind,
+                          "task": task or "N/A",
+                          "message": message or "N/A",
+                          "cause": cause or "N/A",
+                      })
+                  else:
+                      norm_file = normalize_path(file_path) if file_path not in ("", "N/A", None) else "N/A"
+                      norm_line = str(line_no) if line_no not in ("", "N/A", None) else "N/A"
+                      msg = (message or "N/A").strip()
+                      key = (kind, norm_file, norm_line, msg, step_name)
+                      if key in seen_errors:
+                          return
+                      seen_errors.add(key)
+                      errors.append({
+                          "kind": kind,
+                          "file": norm_file,
+                          "line": norm_line,
+                          "message": msg,
+                          "step": step_name or "N/A",
+                      })
+
+              def add_warning(file_path="N/A", line_no="N/A", message="N/A"):
+                  norm_file = normalize_path(file_path) if file_path not in ("", "N/A", None) else "N/A"
+                  norm_line = str(line_no) if line_no not in ("", "N/A", None) else "N/A"
+                  msg = (message or "N/A").strip()
+                  key = (norm_file, norm_line, msg)
+                  if key in seen_warnings:
+                      return
+                  seen_warnings.add(key)
+                  warnings.append({
+                      "file": norm_file,
+                      "line": norm_line,
+                      "message": msg,
+                  })
+
+              # 1. Parse JUnit XML test failures if generated
+              unit_step_name = "Ensure Gradle Wrapper and Run Unit Tests"
+              for xml_path in sorted(glob.glob("app/build/test-results/**/*.xml", recursive=True)):
+                  try:
+                      tree = ET.parse(xml_path)
+                      root = tree.getroot()
+                      for tc in root.findall(".//testcase"):
+                          cls_name = tc.attrib.get("classname", "")
+                          simple_cls = cls_name.split(".")[-1] if cls_name else "N/A"
+                          method_name = tc.attrib.get("name", "N/A")
+                          fail_el = tc.find("failure")
+                          if fail_el is None:
+                              fail_el = tc.find("error")
+                          if fail_el is not None:
+                              norm_method = method_name[:-2] if method_name.endswith("()") else method_name
+                              captured_test_names.add((simple_cls, norm_method))
+                              raw_msg = (fail_el.attrib.get("message") or "").strip()
+                              body = fail_el.text or ""
+                              if not raw_msg:
+                                  first_line = next((ln.strip() for ln in body.splitlines() if ln.strip()), "Test assertion failed")
+                                  raw_msg = first_line
+                              file_match = "N/A"
+                              line_match = "N/A"
+                              for trace_line in body.splitlines():
+                                  m_loc = re.search(r"\(([^():]+\.(?:kt|kts|java)):(\d+)\)", trace_line)
+                                  if m_loc:
+                                      cand_file = m_loc.group(1)
+                                      if simple_cls != "N/A" and simple_cls in cand_file:
+                                          file_match = cand_file
+                                          line_match = m_loc.group(2)
+                                          break
+                                      elif file_match == "N/A":
+                                          file_match = cand_file
+                                          line_match = m_loc.group(2)
+                              full_msg = f"{simple_cls}.{method_name}: {raw_msg}" if simple_cls != "N/A" else raw_msg
+                              add_error("TEST FAILURE", file_match, line_match, full_msg, unit_step_name)
+                  except Exception:
+                      pass
+
+              # Regex patterns for Gradle / Kotlin / Java / AAPT / Dependency logs
+              re_kotlin_err_1 = re.compile(r"^e:\s+(?:file://)?(.+?):(\d+)(?::\d+)?[:\s]+(.+)$")
+              re_kotlin_err_2 = re.compile(r"^e:\s+(.+?):\s*\((\d+),\s*\d+\):\s*(.+)$")
+              re_kotlin_err_3 = re.compile(r"^e:\s+(.+)$")
+              re_kotlin_warn_1 = re.compile(r"^w:\s+(?:file://)?(.+?):(\d+)(?::\d+)?[:\s]+(.+)$")
+              re_kotlin_warn_2 = re.compile(r"^w:\s+(.+?):\s*\((\d+),\s*\d+\):\s*(.+)$")
+              re_javac_err = re.compile(r"^(.+\.(?:java|kt|kts|xml)):(\d+)(?::\d+)?:\s*(?:AAPT:\s*)?error:\s*(.+)$")
+              re_javac_warn = re.compile(r"^(.+\.(?:java|kt|kts|xml)):(\d+)(?::\d+)?:\s*(?:AAPT:\s*)?warning:\s*(.+)$")
+              re_aapt_err = re.compile(r"^AAPT:\s*error:\s*(.+)$")
+              re_dep_err = re.compile(r"^(?:>\s*)?(Could not resolve .+|Could not find .+|Failed to resolve:\s*.+|Plugin \[.+\] was not found.*|Could not GET .+|Could not HEAD .+)$")
+              re_gradle_warn = re.compile(r"^WARNING:\s*(.+)$")
+              re_task_failed = re.compile(r"^>\s*Task\s+(\S+)\s+FAILED$")
+              re_test_failed_line = re.compile(r"^(.+?)\s+>\s+(.+?)\s+FAILED$")
+              re_where_file = re.compile(r"^Build file '(.+?)'\s+line:\s*(\d+)$")
+
+              any_step_failed = job_status == "failure"
+              failed_steps_without_errors = []
+
+              for key, step_name, outcome in step_defs:
+                  log_path = os.path.join(log_dir, f"{key}.log") if log_dir else ""
+                  rc_path = os.path.join(log_dir, f"{key}.rc") if log_dir else ""
+                  rc = None
+                  if rc_path and os.path.isfile(rc_path):
+                      try:
+                          rc = int(open(rc_path, "r", encoding="utf-8").read().strip())
+                      except Exception:
+                          rc = None
+
+                  step_failed = (outcome == "failure") or (rc is not None and rc != 0)
+                  if step_failed:
+                      any_step_failed = True
+
+                  if not log_path or not os.path.isfile(log_path):
+                      if step_failed:
+                          failed_steps_without_errors.append((step_name, rc))
+                      continue
+
+                  with open(log_path, "r", encoding="utf-8", errors="replace") as lf:
+                      lines = [ln.rstrip("\r\n") for ln in lf]
+
+                  step_specific_error_count = 0
+                  last_failed_task = "N/A"
+                  in_failure_block = False
+                  failure_section = ""
+                  where_file = "N/A"
+                  where_line = "N/A"
+                  what_lines = []
+                  caused_by_lines = []
+
+                  def flush_failure_block():
+                      nonlocal step_specific_error_count, where_file, where_line, what_lines, caused_by_lines
+                      if not what_lines and not caused_by_lines:
+                          return
+                      what_text = " ".join(what_lines).strip()
+                      task_m = re.search(r"Execution failed for task '([^']+)'", what_text)
+                      task_name = task_m.group(1) if task_m else last_failed_task
+                      cause_text = caused_by_lines[-1] if caused_by_lines else "N/A"
+                      clean_msg = re.sub(r"^Execution failed for task '[^']+'\.\s*>\s*", "", what_text).strip() or what_text
+
+                      combined_lower = (clean_msg + " " + cause_text).lower()
+                      is_generic_wrapper = (
+                          "compilation error. see log for more details" in combined_lower
+                          or "there were failing tests. see the report at:" in combined_lower
+                          or "gradlecompilerrunnerwithworkers" in combined_lower
+                      )
+                      is_dep_failure = any(
+                          tok in (clean_msg + " " + cause_text)
+                          for tok in ("Could not resolve", "Could not find", "Failed to resolve", "Plugin [", "Could not GET")
+                      )
+                      has_specific_errors = step_specific_error_count > 0 or (
+                          key == "04_unit_tests" and "there were failing tests." in combined_lower and len(captured_test_names) > 0
+                      )
+                      if is_dep_failure:
+                          add_error("DEPENDENCY ERROR", where_file, where_line, cause_text if cause_text != "N/A" else clean_msg, step_name)
+                          step_specific_error_count += 1
+                      elif not has_specific_errors or not is_generic_wrapper:
+                          add_error(
+                              "BUILD FAILURE",
+                              task=task_name,
+                              message=clean_msg,
+                              cause=cause_text if cause_text != "N/A" else clean_msg,
+                          )
+                          step_specific_error_count += 1
+                      where_file = "N/A"
+                      where_line = "N/A"
+                      what_lines = []
+                      caused_by_lines = []
+
+                  for ln in lines:
+                      s = ln.strip()
+                      if not s:
+                          continue
+
+                      m_task = re_task_failed.match(s)
+                      if m_task:
+                          last_failed_task = m_task.group(1)
+                          continue
+
+                      m_tf = re_test_failed_line.match(s)
+                      if m_tf:
+                          cls_simple = m_tf.group(1).strip().split(".")[-1]
+                          m_name = m_tf.group(2).strip()
+                          norm_m_name = m_name[:-2] if m_name.endswith("()") else m_name
+                          if (cls_simple, norm_m_name) not in captured_test_names:
+                              captured_test_names.add((cls_simple, norm_m_name))
+                              add_error("TEST FAILURE", "N/A", "N/A", f"{cls_simple}.{norm_m_name} failed", step_name)
+                          step_specific_error_count += 1
+                          continue
+
+                      # Kotlin compiler errors
+                      m = re_kotlin_err_1.match(s) or re_kotlin_err_2.match(s)
+                      if m:
+                          add_error("COMPILATION ERROR", m.group(1), m.group(2), m.group(3), step_name)
+                          step_specific_error_count += 1
+                          continue
+                      m = re_kotlin_err_3.match(s)
+                      if m:
+                          add_error("COMPILATION ERROR", "N/A", "N/A", m.group(1), step_name)
+                          step_specific_error_count += 1
+                          continue
+
+                      # Java / XML / AAPT errors
+                      m = re_javac_err.match(s)
+                      if m:
+                          kind = "RESOURCE ERROR" if (m.group(1).endswith(".xml") or "AAPT:" in s) else "COMPILATION ERROR"
+                          add_error(kind, m.group(1), m.group(2), m.group(3), step_name)
+                          step_specific_error_count += 1
+                          continue
+                      m = re_aapt_err.match(s)
+                      if m:
+                          add_error("RESOURCE ERROR", "N/A", "N/A", m.group(1), step_name)
+                          step_specific_error_count += 1
+                          continue
+
+                      # Warnings
+                      m = re_kotlin_warn_1.match(s) or re_kotlin_warn_2.match(s)
+                      if m:
+                          add_warning(m.group(1), m.group(2), m.group(3))
+                          continue
+                      m = re_javac_warn.match(s)
+                      if m:
+                          add_warning(m.group(1), m.group(2), m.group(3))
+                          continue
+                      m = re_gradle_warn.match(s)
+                      if m:
+                          add_warning("N/A", "N/A", m.group(1))
+                          continue
+
+                      # Dependency resolution lines
+                      m = re_dep_err.match(s)
+                      if m and not in_failure_block:
+                          add_error("DEPENDENCY ERROR", where_file, where_line, m.group(1), step_name)
+                          step_specific_error_count += 1
+                          continue
+
+                      # Gradle exception block
+                      if s.startswith("FAILURE: Build failed with an exception."):
+                          flush_failure_block()
+                          in_failure_block = True
+                          failure_section = ""
+                          continue
+
+                      if in_failure_block:
+                          if s.startswith("* Where:"):
+                              failure_section = "where"
+                              continue
+                          if s.startswith("* What went wrong:"):
+                              failure_section = "what"
+                              continue
+                          if s.startswith("* Try:"):
+                              failure_section = "try"
+                              continue
+                          if s.startswith("* Exception is:"):
+                              failure_section = "exception"
+                              continue
+                          if s.startswith("BUILD FAILED in") or s.startswith("Deprecated Gradle features"):
+                              flush_failure_block()
+                              in_failure_block = False
+                              failure_section = ""
+                              continue
+
+                          if failure_section == "where":
+                              mw = re_where_file.match(s)
+                              if mw:
+                                  where_file = mw.group(1)
+                                  where_line = mw.group(2)
+                          elif failure_section == "what":
+                              what_lines.append(s.lstrip("> ").strip())
+                          elif failure_section == "exception":
+                              if s.startswith("Caused by:"):
+                                  caused_by_lines.append(s[len("Caused by:"):].strip())
+                          elif s.startswith("Caused by:"):
+                              caused_by_lines.append(s[len("Caused by:"):].strip())
+
+                  flush_failure_block()
+
+                  if step_failed and step_specific_error_count == 0:
+                      meaningful = [ln.strip() for ln in lines if ln.strip() and not ln.strip().startswith("+ ")]
+                      msg = meaningful[-1] if meaningful else f"Step failed with exit code {rc if rc is not None else 'N/A'}"
+                      add_error("BUILD FAILURE", task=step_name, message=msg, cause=f"Exit code: {rc if rc is not None else 'N/A'}")
+
+              for step_name, rc in failed_steps_without_errors:
+                  add_error(
+                      "BUILD FAILURE",
+                      task=step_name,
+                      message=f"Step '{step_name}' failed before producing detailed log output.",
+                      cause=f"Exit code: {rc if rc is not None else 'N/A'}",
+                  )
+
+              if any_step_failed and not errors:
+                  add_error(
+                      "BUILD FAILURE",
+                      task="N/A",
+                      message="Workflow failed without structured Gradle error output.",
+                      cause="N/A",
+                  )
+
+              status_label = "FAILED" if (any_step_failed or len(errors) > 0) else "SUCCESS"
+              err_count_str = f"{len(errors):02d}"
+              warn_count_str = f"{len(warnings):02d}"
+
+              out = []
+              out.append("=" * 60)
+              out.append("GITHUB ACTIONS ERROR REPORT")
+              out.append("")
+              out.append(f"STATUS       : {status_label}")
+              out.append(f"WORKFLOW     : {workflow_name}")
+              out.append(f"BRANCH       : {branch_name}")
+              out.append(f"TOTAL ERRORS : {err_count_str}")
+              out.append(f"WARNINGS     : {warn_count_str}")
+
+              if not errors:
+                  out.append("")
+                  out.append("---")
+                  out.append("")
+                  out.append("NO ERRORS FOUND")
+              else:
+                  for idx, err in enumerate(errors, 1):
+                      out.append("")
+                      out.append("---")
+                      out.append("")
+                      out.append(f"[ERROR {idx:02d}] {err['kind']}")
+                      out.append("")
+                      if err["kind"] == "BUILD FAILURE":
+                          out.append(f"Task    : {err['task']}")
+                          out.append(f"Message : {err['message']}")
+                          out.append(f"Cause   : {err['cause']}")
+                      else:
+                          out.append(f"File     : {err['file']}")
+                          out.append(f"Line     : {err['line']}")
+                          out.append(f"Message  : {err['message']}")
+                          out.append(f"Step     : {err['step']}")
+
+              out.append("")
+              out.append("=" * 60)
+              out.append("WARNINGS")
+              out.append("")
+              if not warnings:
+                  out.append("NO WARNINGS FOUND")
+              else:
+                  for idx, w in enumerate(warnings, 1):
+                      out.append(f"[WARNING {idx:02d}]")
+                      out.append(f"File    : {w['file']}")
+                      out.append(f"Line    : {w['line']}")
+                      out.append(f"Message : {w['message']}")
+                      if idx < len(warnings):
+                          out.append("")
+
+              out.append("")
+              out.append("=" * 60)
+              out.append("FINAL SUMMARY")
+              out.append("")
+              out.append(f"Workflow Status : {status_label}")
+              out.append(f"Errors          : {err_count_str}")
+              out.append(f"Warnings        : {warn_count_str}")
+              out.append("")
+              if status_label == "FAILED":
+                  out.append("Action Required : Fix the reported errors and rerun workflow.")
+              else:
+                  out.append("Action Required : None.")
+              out.append("")
+              out.append("=" * 60)
+              out.append("END OF ERROR REPORT")
+
+              report_text = "\n".join(out)
+              print(report_text)
+
+              summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary_path:
+                  with open(summary_path, "a", encoding="utf-8") as sf:
+                      sf.write("```text\n")
+                      sf.write(report_text)
+                      sf.write("\n```\n")
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          rm -rf "${{ runner.temp }}/ci-logs"
