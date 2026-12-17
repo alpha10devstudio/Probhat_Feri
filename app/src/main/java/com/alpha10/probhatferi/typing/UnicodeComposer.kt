@@ -32,7 +32,10 @@ object UnicodeComposer {
     private const val VOWEL_A = "\u0985"    // অ
     private const val VOWEL_AA = "\u0986"   // আ
     private const val VOWEL_O = "\u0993"    // ও
+    private const val CONSONANT_YA = "\u09AF" // য
+    private const val CONSONANT_RA = "\u09B0" // র
     private const val HASANTA = "\u09CD"    // ্
+    private const val ZWJ = "\u200D"        // Zero Width Joiner
     private const val NUKTA = '\u09BC'
 
     private val PRE_KARS = setOf(CAR_I, CAR_E, CAR_OI)
@@ -85,6 +88,14 @@ object UnicodeComposer {
             )
         }
 
+        // 1a. Universal র + ্ + য composition -> র + ্ + ZWJ (U+200D) + য ("র‍্য")
+        if (newInput == CONSONANT_YA && before.endsWith(CONSONANT_RA + HASANTA)) {
+            return ComposeResult(
+                deleteBefore = 0,
+                commitText = ZWJ + CONSONANT_YA
+            )
+        }
+
         // 2. অ + া -> আ
         if (lastChar == VOWEL_A && newInput == CAR_A) {
             return ComposeResult(deleteBefore = 1, commitText = VOWEL_AA)
@@ -112,9 +123,14 @@ object UnicodeComposer {
             }
 
             if (startsWithConsonant(newInput) && (!preKarPrecededByConsonant || preKarPrecededByHasanta)) {
+                val commitBody = if (newInput == CONSONANT_YA && before.endsWith(CONSONANT_RA + HASANTA + lastChar)) {
+                    ZWJ + CONSONANT_YA
+                } else {
+                    newInput
+                }
                 return ComposeResult(
                     deleteBefore = 1,
-                    commitText = newInput + lastChar
+                    commitText = commitBody + lastChar
                 )
             }
         }
@@ -133,8 +149,21 @@ object UnicodeComposer {
             val prevIndex = len - lastCharCount
             val prevCodePoint = Character.codePointBefore(textBeforeCursor, prevIndex)
             val hasantaCodePoint = ProbhatBanglaLayout.HASANTA.codePointAt(0)
+            val zwjCodePoint = ZWJ.codePointAt(0)
             if (prevCodePoint == hasantaCodePoint && lastCodePoint != hasantaCodePoint) {
                 return lastCharCount + Character.charCount(prevCodePoint)
+            }
+            if (prevCodePoint == zwjCodePoint &&
+                lastCodePoint != hasantaCodePoint &&
+                lastCodePoint != zwjCodePoint
+            ) {
+                val beforeZwjIndex = prevIndex - Character.charCount(prevCodePoint)
+                if (beforeZwjIndex > 0) {
+                    val beforeZwjCodePoint = Character.codePointBefore(textBeforeCursor, beforeZwjIndex)
+                    if (beforeZwjCodePoint == hasantaCodePoint) {
+                        return lastCharCount + Character.charCount(prevCodePoint) + Character.charCount(beforeZwjCodePoint)
+                    }
+                }
             }
         }
         return lastCharCount
