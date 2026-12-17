@@ -409,19 +409,80 @@ class SmartEnterSystemTest {
             incognitoProfile.resolveLongPressSendActionId(smartEnterEnabled = true, longPressSendEnabled = true)
         )
 
-        // When single tap ALREADY sends (IME_ACTION_SEND without IME_FLAG_NO_ENTER_ACTION),
-        // Long Press to Send must NOT activate because Enter does not create a New Line.
-        val directSendSnapshot = EditorInputSnapshot(
+        // Multiline chat without IME_FLAG_NO_ENTER_ACTION still activates Long Press to Send
+        // when longPressSendEnabled = true, and keeps single-tap Enter as newline.
+        val multilineSendNoFlag = EditorInputSnapshot(
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
             imeOptions = EditorInfo.IME_ACTION_SEND
         )
         assertEquals(
             SmartEnterAction.SEND,
-            SmartEnterResolver.resolve(directSendSnapshot, smartEnterEnabled = true).action
+            SmartEnterResolver.resolve(multilineSendNoFlag, smartEnterEnabled = true).action
+        )
+        assertEquals(
+            EditorInfo.IME_ACTION_SEND,
+            SmartEnterResolver.resolveLongPressSendActionId(multilineSendNoFlag, smartEnterEnabled = true)
+        )
+        val multilineNoFlagProfile = helper.inspectSnapshot(multilineSendNoFlag)
+        assertEquals(
+            SmartEnterAction.DEFAULT_ENTER,
+            multilineNoFlagProfile.resolveSmartEnter(smartEnterEnabled = true, longPressSendEnabled = true).action
+        )
+        assertEquals(
+            SmartEnterAction.SEND,
+            multilineNoFlagProfile.resolveSmartEnter(smartEnterEnabled = true, longPressSendEnabled = false).action
+        )
+        val noFlagTapIc = RecordingInputConnection()
+        assertTrue(
+            helper.sendEnterOrAction(
+                ic = noFlagTapIc.proxy,
+                profile = multilineNoFlagProfile,
+                smartEnterEnabled = true,
+                longPressSendEnabled = true
+            )
+        )
+        assertEquals(listOf("\n"), noFlagTapIc.committedTexts)
+        assertTrue(noFlagTapIc.performedActions.isEmpty())
+
+        // Non-multiline IME_ACTION_SEND must NOT activate Long Press to Send (single-tap sends directly).
+        val singleLineSend = EditorInputSnapshot(
+            inputType = InputType.TYPE_CLASS_TEXT,
+            imeOptions = EditorInfo.IME_ACTION_SEND
+        )
+        assertEquals(
+            SmartEnterAction.SEND,
+            SmartEnterResolver.resolve(singleLineSend, smartEnterEnabled = true).action
         )
         assertNull(
-            SmartEnterResolver.resolveLongPressSendActionId(directSendSnapshot, smartEnterEnabled = true)
+            SmartEnterResolver.resolveLongPressSendActionId(singleLineSend, smartEnterEnabled = true)
         )
+        val singleLineNoEnterSend = EditorInputSnapshot(
+            inputType = InputType.TYPE_CLASS_TEXT,
+            imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+        )
+        assertNull(
+            SmartEnterResolver.resolveLongPressSendActionId(singleLineNoEnterSend, smartEnterEnabled = true)
+        )
+
+        // Fallback chain: if performEditorAction(IME_ACTION_SEND) returns false, dispatches KEYCODE_ENTER
+        var fallbackDispatchedCount = 0
+        val fallbackHelper = InputConnectionHelper(
+            enterKeyDispatcher = {
+                fallbackDispatchedCount++
+                true
+            }
+        )
+        val failedActionIc = RecordingInputConnection(editorActionResult = false)
+        assertTrue(
+            fallbackHelper.sendLongPressEditorAction(
+                ic = failedActionIc.proxy,
+                profile = multilineNoFlagProfile,
+                smartEnterEnabled = true,
+                longPressSendEnabled = true
+            )
+        )
+        assertEquals(listOf(EditorInfo.IME_ACTION_SEND), failedActionIc.performedActions)
+        assertEquals(1, fallbackDispatchedCount)
     }
 
     @Test
@@ -444,10 +505,14 @@ class SmartEnterSystemTest {
                     InputType.TYPE_TEXT_FLAG_MULTI_LINE,
                 imeOptions = EditorInfo.IME_ACTION_NONE
             ),
-            // Non-send IME actions even with NO_ENTER_ACTION
+            // Non-send IME actions even with multiline or NO_ENTER_ACTION
             EditorInputSnapshot(
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
                 imeOptions = EditorInfo.IME_ACTION_DONE or EditorInfo.IME_FLAG_NO_ENTER_ACTION
+            ),
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
+                imeOptions = EditorInfo.IME_ACTION_DONE
             ),
             EditorInputSnapshot(
                 inputType = InputType.TYPE_CLASS_TEXT,
@@ -461,21 +526,26 @@ class SmartEnterSystemTest {
                 inputType = InputType.TYPE_CLASS_TEXT,
                 imeOptions = EditorInfo.IME_ACTION_NEXT or EditorInfo.IME_FLAG_NO_ENTER_ACTION
             ),
+            // Non-multiline SEND
+            EditorInputSnapshot(
+                inputType = InputType.TYPE_CLASS_TEXT,
+                imeOptions = EditorInfo.IME_ACTION_SEND
+            ),
             // Browser / URL / Email / Password / Filter / Number fields
             EditorInputSnapshot(
                 inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
                 imeOptions = EditorInfo.IME_ACTION_GO
             ),
             EditorInputSnapshot(
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI,
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
                 imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
             ),
             EditorInputSnapshot(
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER,
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_FILTER or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
                 imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
             ),
             EditorInputSnapshot(
-                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD,
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD or InputType.TYPE_TEXT_FLAG_MULTI_LINE,
                 imeOptions = EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION
             ),
             EditorInputSnapshot(

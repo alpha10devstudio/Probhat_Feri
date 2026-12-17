@@ -412,6 +412,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun resetEnterHoldState() {
+        cancelEnterHoldAnimation()
+    }
+
     private fun canEnterLongPressSendNow(): Boolean {
         return enterLongPressSendActionId != null &&
             settings.smartEnterEnabled &&
@@ -3419,6 +3423,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     private fun buildEnterKey(colors: ResolvedThemePalette): View {
+        cancelEnterHoldAnimation()
         val dim = resolvedDimensions
         val effective = resolveEffectiveSmartEnterAction()
         displayedSmartEnterAction = effective
@@ -3528,6 +3533,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     downY = event.y
 
                     val canHoldSend = canEnterLongPressSendNow()
+                    if (canHoldSend) {
+                        v.parent?.requestDisallowInterceptTouchEvent(true)
+                    }
                     v.background = if (canHoldSend) holdPressedDrawable else pressedDrawable
                     if (pressShiftPx > 0f) {
                         v.translationY = pressShiftPx
@@ -3588,6 +3596,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     true
                 }
                 MotionEvent.ACTION_UP -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
                     cancelEnterHoldAnimation()
                     v.background = normalDrawable
                     if (pressShiftPx > 0f) {
@@ -3599,6 +3608,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     true
                 }
                 MotionEvent.ACTION_CANCEL -> {
+                    v.parent?.requestDisallowInterceptTouchEvent(false)
                     pointerCancelled = true
                     cancelEnterHoldAnimation()
                     v.background = normalDrawable

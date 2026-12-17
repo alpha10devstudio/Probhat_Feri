@@ -19,7 +19,9 @@ import java.util.Locale
  * Smart Punctuation, Smart Space, Smart Space Clear, hardware volume cursor
  * navigation, English selection case conversion, and editing commands.
  */
-class InputConnectionHelper {
+class InputConnectionHelper(
+    private val enterKeyDispatcher: (InputConnection) -> Boolean = defaultEnterKeyDispatcher
+) {
 
     data class EditorProfile(
         val isPassword: Boolean = false,
@@ -29,6 +31,7 @@ class InputConnectionHelper {
         val isOtpPinOrCard: Boolean = false,
         val isMultiLine: Boolean = false,
         val imeAction: Int = EditorInfo.IME_ACTION_NONE,
+        val imeOptions: Int = EditorInfo.IME_ACTION_NONE,
         val customActionId: Int = 0,
         val hasEnterAction: Boolean = false,
         val smartEnter: SmartEnterResolution = SmartEnterResolution(),
@@ -54,8 +57,15 @@ class InputConnectionHelper {
                 isTechnicalOrCodeField ||
                 CodeContextDetector.isVerifiedCodeEditorPackage(packageName)
 
-        fun resolveSmartEnter(smartEnterEnabled: Boolean): SmartEnterResolution {
-            return if (smartEnterEnabled) smartEnter else SmartEnterResolution()
+        fun resolveSmartEnter(
+            smartEnterEnabled: Boolean,
+            longPressSendEnabled: Boolean = false
+        ): SmartEnterResolution {
+            if (!smartEnterEnabled) return SmartEnterResolution()
+            if (longPressSendEnabled && resolveLongPressSendActionId(smartEnterEnabled = true, longPressSendEnabled = true) != null) {
+                return SmartEnterResolution()
+            }
+            return smartEnter
         }
 
         fun resolveLongPressSendActionId(
@@ -217,6 +227,7 @@ class InputConnectionHelper {
             isOtpPinOrCard = isOtpPinOrCard,
             isMultiLine = isMultiLine,
             imeAction = action,
+            imeOptions = info.imeOptions,
             customActionId = info.actionId,
             hasEnterAction = smartEnter.executesEditorAction,
             smartEnter = smartEnter,
@@ -263,6 +274,7 @@ class InputConnectionHelper {
             isEmailOrUrl = isEmailOrUrl,
             isMultiLine = isMultiLine,
             imeAction = action,
+            imeOptions = snapshot.imeOptions,
             customActionId = snapshot.actionId,
             hasEnterAction = smartEnter.executesEditorAction,
             smartEnter = smartEnter,
@@ -939,11 +951,15 @@ class InputConnectionHelper {
     fun sendEnterOrAction(
         ic: InputConnection?,
         profile: EditorProfile,
-        smartEnterEnabled: Boolean = true
+        smartEnterEnabled: Boolean = true,
+        longPressSendEnabled: Boolean = false
     ): Boolean {
         if (ic == null) return false
         clearSmartSpaceTransientState()
-        val resolution = profile.resolveSmartEnter(smartEnterEnabled)
+        val resolution = profile.resolveSmartEnter(
+            smartEnterEnabled = smartEnterEnabled,
+            longPressSendEnabled = longPressSendEnabled
+        )
         return runCatching {
             val actionId = resolution.editorActionId
             if (actionId != null) {
@@ -966,9 +982,30 @@ class InputConnectionHelper {
             longPressSendEnabled = longPressSendEnabled
         ) ?: return false
         clearSmartSpaceTransientState()
-        return runCatching {
+
+        val editorActionSent = runCatching {
             ic.performEditorAction(actionId)
         }.getOrDefault(false)
+
+        val step = if (editorActionSent) {
+            "performEditorAction"
+        } else {
+            val keyFallbackSent = runCatching {
+                enterKeyDispatcher(ic)
+            }.getOrDefault(false)
+            if (keyFallbackSent) "KEYCODE_ENTER_FALLBACK" else "FAILED"
+        }
+
+        runCatching {
+            android.util.Log.d(
+                TAG_SMART_ENTER,
+                "longPressSend pkg=${profile.packageName} " +
+                    "imeOptions=0x${profile.imeOptions.toString(16)} " +
+                    "inputType=0x${profile.inputType.toString(16)} " +
+                    "actionId=$actionId step=$step"
+            )
+        }
+        return step != "FAILED"
     }
 
     fun performEditingAction(
@@ -1372,7 +1409,40 @@ class InputConnectionHelper {
     }
 
     companion object {
+        const val TAG_SMART_ENTER = "ProbhatSmartEnter"
         private const val IME_FLAG_NO_PERSONALIZED_LEARNING_COMPAT = 0x01000000
+
+        private val defaultEnterKeyDispatcher: (InputConnection) -> Boolean = { ic ->
+            val now = android.os.SystemClock.uptimeMillis()
+            val flags = KeyEvent.FLAG_SOFT_KEYBOARD or KeyEvent.FLAG_KEEP_TOUCH_MODE
+            val down = ic.sendKeyEvent(
+                KeyEvent(
+                    now,
+                    now,
+                    KeyEvent.ACTION_DOWN,
+                    KeyEvent.KEYCODE_ENTER,
+                    0,
+                    0,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    flags
+                )
+            )
+            val up = ic.sendKeyEvent(
+                KeyEvent(
+                    now,
+                    now,
+                    KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_ENTER,
+                    0,
+                    0,
+                    KeyCharacterMap.VIRTUAL_KEYBOARD,
+                    0,
+                    flags
+                )
+            )
+            down && up
+        }
 
         private val SENSITIVE_FIELD_KEYWORDS = listOf(
             "password", "passcode", "passphrase", "pin code", "pin number", "enter pin",

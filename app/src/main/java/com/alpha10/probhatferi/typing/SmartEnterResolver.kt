@@ -153,10 +153,11 @@ object SmartEnterResolver {
     /**
      * Resolves an optional Long-Press-to-Send editor action ID strictly when BOTH conditions hold
      * on the same input field:
-     * 1. Single-tap Enter resolves to DEFAULT_ENTER (inserts New Line / Line Break).
-     * 2. The same input field explicitly declares Message Send capability (IME_ACTION_SEND),
-     *    excluding non-messaging fields (password, OTP, number/phone, email/URL, search/filter,
-     *    technical/code editors, notes/notepad, plain text, or fields where single tap already sends).
+     * 1. The field is multiline ([InputType.TYPE_TEXT_FLAG_MULTI_LINE]), so single-tap Enter
+     *    inserts a New Line / Line Break.
+     * 2. The same input field explicitly declares Message Send capability ([EditorInfo.IME_ACTION_SEND]),
+     *    whether or not [EditorInfo.IME_FLAG_NO_ENTER_ACTION] is set, excluding non-messaging fields
+     *    (password, OTP, number/phone, email/URL, search/filter, technical/code editors, notes/plain text).
      */
     fun resolveLongPressSendActionId(
         info: EditorInfo?,
@@ -182,12 +183,6 @@ object SmartEnterResolver {
             return null
         }
 
-        // Condition 1: Single-tap Enter must create a New Line / Line Break.
-        val singleTap = resolve(snapshot, smartEnterEnabled = true)
-        if (singleTap.action != SmartEnterAction.DEFAULT_ENTER || singleTap.executesEditorAction) {
-            return null
-        }
-
         // Never activate on password, number/phone, email/URL, browser URI, or filter/search fields.
         val klass = snapshot.inputType and InputType.TYPE_MASK_CLASS
         val variation = snapshot.inputType and InputType.TYPE_MASK_VARIATION
@@ -207,7 +202,14 @@ object SmartEnterResolver {
             return null
         }
 
-        // Condition 2: The same field must explicitly declare Message Send (IME_ACTION_SEND).
+        // Condition 1: Field must support multiline input (Enter = New Line).
+        val isMultiLine = (snapshot.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE) != 0
+        if (!isMultiLine) {
+            return null
+        }
+
+        // Condition 2: The same field must explicitly declare Message Send (IME_ACTION_SEND),
+        // regardless of whether IME_FLAG_NO_ENTER_ACTION is present.
         val imeAction = snapshot.imeOptions and EditorInfo.IME_MASK_ACTION
         val hasSendAction = imeAction == EditorInfo.IME_ACTION_SEND ||
             snapshot.actionId == EditorInfo.IME_ACTION_SEND

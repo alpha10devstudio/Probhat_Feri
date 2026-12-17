@@ -197,12 +197,23 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         suppressedAutoCorrectWord = null
         lastSuggestionFingerprint = null
         val kbView = binding?.probhatKeyboardView ?: return
+        kbView.resetEnterHoldState()
         if (!restarting) {
             kbView.resetToMainPanel(forceRender = false)
         }
         kbView.updateSettings(currentSettings, isSystemDarkMode())
         kbView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
         syncSmartEnterState(kbView)
+        runCatching {
+            android.util.Log.d(
+                InputConnectionHelper.TAG_SMART_ENTER,
+                "onStartInputView pkg=${info?.packageName} " +
+                    "imeOptions=0x${(info?.imeOptions ?: 0).toString(16)} " +
+                    "inputType=0x${(info?.inputType ?: 0).toString(16)} " +
+                    "smartEnter=${effectiveSmartEnterAction()} " +
+                    "longPressSendActionId=${effectiveLongPressSendActionId()}"
+            )
+        }
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
             kbView.setLanguage(KeyboardLanguage.ENGLISH)
         }
@@ -431,7 +442,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     override fun onEnter() {
         stopVoiceIfActive()
         val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
-        val resolution = editorProfile.resolveSmartEnter(currentSettings.smartEnterEnabled)
+        val resolution = editorProfile.resolveSmartEnter(
+            smartEnterEnabled = currentSettings.smartEnterEnabled,
+            longPressSendEnabled = currentSettings.smartEnterLongPressSendEnabled
+        )
         handleWordBoundaryBeforeCommit(
             language = lang,
             boundaryText = if (resolution.executesEditorAction) "" else "\n"
@@ -439,7 +453,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         inputHelper.sendEnterOrAction(
             ic = currentInputConnection,
             profile = editorProfile,
-            smartEnterEnabled = currentSettings.smartEnterEnabled
+            smartEnterEnabled = currentSettings.smartEnterEnabled,
+            longPressSendEnabled = currentSettings.smartEnterLongPressSendEnabled
         )
         syncNumericDisplayFromEditor()
         scheduleRefreshSuggestions()
@@ -470,7 +485,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     private fun effectiveSmartEnterAction(): SmartEnterAction {
-        return editorProfile.resolveSmartEnter(currentSettings.smartEnterEnabled).action
+        return editorProfile.resolveSmartEnter(
+            smartEnterEnabled = currentSettings.smartEnterEnabled,
+            longPressSendEnabled = currentSettings.smartEnterLongPressSendEnabled
+        ).action
     }
 
     private fun effectiveLongPressSendActionId(): Int? {
