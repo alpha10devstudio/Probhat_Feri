@@ -365,6 +365,15 @@ object SmartSpaceDotDetector {
 
             // Priority 3: File Name & Extension (including Bangla/Unicode stems like রিপোর্ট.pdf)
             if (matchesExtensionOrTldCase && rightLower in SmartSpaceConfig.FILE_EXTENSIONS) {
+                if (rightFirstSegment.length == 1 &&
+                    firstNext in 'a'..'z' &&
+                    afterPart.isEmpty() &&
+                    leftRaw.all { it in 'a'..'z' || it in 'A'..'Z' } &&
+                    !isAllUpperAscii(leftRaw) &&
+                    leftRaw.lowercase(Locale.US) !in SmartSpaceConfig.PROGRAMMING_RECEIVERS
+                ) {
+                    return SmartSpaceDecision.PENDING
+                }
                 return SmartSpaceDecision.BLOCK_SPACE
             }
             if (hasFilenameStemMarkers(leftRaw) && isAllLowerAsciiAlphaNum(rightFirstSegment)) {

@@ -228,7 +228,10 @@ object CodeContextDetector {
                 return true
             }
         }
-        if (before.endsWith("?.") || before.endsWith("??") || before.endsWith("::")) {
+        if (before.endsWith("?.") || before.endsWith("::")) {
+            return true
+        }
+        if (before.endsWith("??") && (len == 2 || !isWordEndChar(before[len - 3]))) {
             return true
         }
         if (nextText.isEmpty()) return false
@@ -363,7 +366,9 @@ object CodeContextDetector {
         if (currentLineBefore.isEmpty()) return false
         var i = currentLineBefore.length - 1
         while (i >= 0 && !currentLineBefore[i].isWhitespace() &&
-            currentLineBefore[i] != '(' && currentLineBefore[i] != '{' && currentLineBefore[i] != '['
+            currentLineBefore[i] != '(' && currentLineBefore[i] != '{' && currentLineBefore[i] != '[' &&
+            currentLineBefore[i] != ',' && currentLineBefore[i] != ';' &&
+            currentLineBefore[i] != '।' && currentLineBefore[i] != '॥'
         ) {
             i--
         }
@@ -374,8 +379,10 @@ object CodeContextDetector {
         if (token.length >= 2 && token[0] == '$' && (token[1] in 'a'..'z' || token[1] in 'A'..'Z' || token[1] == '_')) {
             return true
         }
+        val qqIdx = token.indexOf("??")
+        val hasCodeNullish = qqIdx >= 0 && (qqIdx == 0 || !isWordEndChar(token[qqIdx - 1]))
         if (token.contains("->") || token.contains("=>") || token.contains("::") ||
-            token.contains("?.") || token.contains("??") || token.contains("===") ||
+            token.contains("?.") || hasCodeNullish || token.contains("===") ||
             token.contains("!==") || token.contains("==") || token.contains("!=")
         ) {
             return true
@@ -474,6 +481,8 @@ object CodeContextDetector {
             // Two-char composite operators outside quotes
             if (i + 1 < n) {
                 val next = text[i + 1]
+                val isDoubleQuestionOp = ch == '?' && next == '?' &&
+                    (i == 0 || !isWordEndChar(text[i - 1]) || (i + 2 < n && text[i + 2] == '='))
                 val isComposite = (ch == '=' && (next == '>' || next == '=')) ||
                     (ch == '-' && (next == '>' || next == '=' || next == '-')) ||
                     (ch == '+' && (next == '=' || next == '+')) ||
@@ -483,7 +492,8 @@ object CodeContextDetector {
                     (ch == '<' && next == '=') ||
                     (ch == '>' && next == '=') ||
                     (ch == ':' && next == ':') ||
-                    (ch == '?' && (next == '?' || next == '.')) ||
+                    (ch == '?' && next == '.') ||
+                    isDoubleQuestionOp ||
                     (ch == '&' && next == '&') ||
                     (ch == '|' && next == '|')
                 if (isComposite) {
@@ -579,7 +589,7 @@ object CodeContextDetector {
         if (hasCompositeOp) score += 3
         if (hasCodeAssignment) score += 2
         if (hasCurly) score += 2
-        if (hasSemicolon) score += 2
+        if (hasSemicolon) score += 1
         if (hasFnCall) score += 2
         if (hasSnakeCase) score += 1
 
@@ -652,6 +662,14 @@ object CodeContextDetector {
     }
 
     private fun isWordEndChar(ch: Char): Boolean {
-        return Character.isLetterOrDigit(ch) || ch == ')' || ch == ']' || ch == '}' || ch == '"' || ch == '\'' || ch == '`'
+        if (Character.isLetterOrDigit(ch)) return true
+        val charType = Character.getType(ch)
+        if (charType == Character.NON_SPACING_MARK.toInt() ||
+            charType == Character.COMBINING_SPACING_MARK.toInt() ||
+            charType == Character.ENCLOSING_MARK.toInt()
+        ) {
+            return true
+        }
+        return ch == ')' || ch == ']' || ch == '}' || ch == '"' || ch == '\'' || ch == '`'
     }
 }

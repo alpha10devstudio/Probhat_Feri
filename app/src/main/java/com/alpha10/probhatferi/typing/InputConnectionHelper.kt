@@ -1480,7 +1480,8 @@ class InputConnectionHelper {
                     (tokenBefore.equals("localhost", ignoreCase = true) ||
                         tokenBefore.contains('.') ||
                         tokenBefore.contains('/') ||
-                        tokenBefore.contains('\\'))
+                        tokenBefore.contains('\\') ||
+                        tokenBefore.contains('?'))
                 ) {
                     return SmartSpaceDecision.BLOCK_SPACE
                 }
