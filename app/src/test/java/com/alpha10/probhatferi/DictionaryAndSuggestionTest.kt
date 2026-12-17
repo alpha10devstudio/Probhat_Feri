@@ -572,6 +572,8 @@ class DictionaryAndSuggestionTest {
         assertEquals("ক", WordSuggestionEngine.extractActivePrefix("👨\u200Dক", KeyboardLanguage.BENGALI))
 
         // 3. Dictionary suggestions NEVER match "যামিনী"/"যামী" when cursor has "র‍্যাম"
+        val raYabSur = "${raYab}\u099F\u09BE"
+        val raYabSurNoZwj = "${raYabNoZwj}\u099F\u09BE"
         val syntheticRepo = DictionaryRepository(
             openStream = { path ->
                 when (path) {
@@ -589,14 +591,14 @@ class DictionaryAndSuggestionTest {
                     "${DictionaryRepository.BANGLA_OUT_DIR}/09B0.json" ->
                         ByteArrayInputStream(
                             """{
-                                "exact":{"$raYabNoZwj":180000,"$raYam":125000,"$raYak":120000,"$raYali":130000},
+                                "exact":{"$raYabNoZwj":180000,"$raYabSurNoZwj":180000,"$raYam":125000,"$raYak":120000,"$raYali":130000},
                                 "prefix":{"${raYa}":["$raYali","$raYam","$raYak"],"$raYam":["$raYam"]}
                             }""".toByteArray(StandardCharsets.UTF_8)
                         )
                     "${DictionaryRepository.BANGLA_AUTOCORRECT_DIR}/09B0.json" ->
                         ByteArrayInputStream(
                             """{
-                                "autocorrect":{"$raYab":["$raYabNoZwj"]}
+                                "autocorrect":{"$raYab":["$raYabNoZwj"],"$raYabSur":["$raYabSurNoZwj"]}
                             }""".toByteArray(StandardCharsets.UTF_8)
                         )
                     else -> null
@@ -630,12 +632,16 @@ class DictionaryAndSuggestionTest {
         assertFalse(suggestionsForRaYam.contains("যামী"))
         assertFalse(suggestionsForRaYam.contains("যামাখশারী"))
 
-        // 4. Autocorrect permits valid র‍্য words and NEVER strips ZWJ into corpus-unjoined র‍্যাব
+        // 4. Autocorrect permits valid র‍্য words and NEVER strips ZWJ into corpus-unjoined variants
         assertTrue(DictionaryRepository.isEligibleForAutoCorrect(raYam, KeyboardLanguage.BENGALI))
         assertTrue(DictionaryRepository.isEligibleForAutoCorrect(raYab, KeyboardLanguage.BENGALI))
         assertFalse(DictionaryRepository.isEligibleForAutoCorrect("\u200Dকখ", KeyboardLanguage.BENGALI))
         assertFalse(DictionaryRepository.isEligibleForAutoCorrect("ক\u200D\u200Dখ", KeyboardLanguage.BENGALI))
-        assertNull(syntheticRepo.findAutoCorrection(raYab, KeyboardLanguage.BENGALI))
+        assertFalse(
+            syntheticRepo.findAutoCorrectionCandidates(raYab, KeyboardLanguage.BENGALI, limit = 5)
+                .contains(raYabNoZwj)
+        )
+        assertNull(syntheticRepo.findAutoCorrection(raYabSur, KeyboardLanguage.BENGALI))
 
         // 5. Suggestion tap replacement removes the full active prefix cleanly (no orphan "র\u09CD\u200D")
         val partialPrefix = WordSuggestionEngine.extractActivePrefix("${raYa}\u09BE", KeyboardLanguage.BENGALI)

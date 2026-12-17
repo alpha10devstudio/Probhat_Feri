@@ -81,7 +81,8 @@ object KeyboardDimensionCalculator {
 
         fun scaleUiFont(baseSp: Float, minSp: Float = 8.5f): Float {
             if (!isLandscape) return baseSp
-            return (baseSp * uiFontScale).coerceIn(minSp, baseSp * 1.15f)
+            val upper = (baseSp * 1.15f).coerceAtLeast(minSp)
+            return (baseSp * uiFontScale).coerceIn(minSp, upper)
         }
     }
 
@@ -266,6 +267,12 @@ object KeyboardDimensionCalculator {
             (categoryAvailableGridPx / 2).coerceAtLeast(dpToPx(18))
         )
 
+        fun clampSp(baseSp: Float, minPreferredSp: Float, safeCapSp: Float): Float {
+            val upper = minOf(baseSp, safeCapSp).coerceAtLeast(7.5f)
+            val lower = minOf(minPreferredSp, upper)
+            return (baseSp * keyFontScale).coerceIn(lower, upper)
+        }
+
         return ResolvedDimensions(
             isLandscape = true,
             targetTotalHeightPx = targetTotalHeightPx,
@@ -302,13 +309,13 @@ object KeyboardDimensionCalculator {
             hintTextSizeSp = (10f * keyFontScale).coerceIn(6.5f, 10f),
             hintTopMarginPx = if (effectiveRowHeightPx < dpToPx(22)) 0 else dpToPx(1),
             keyIdTextSizeSp = (8f * keyFontScale).coerceIn(5.5f, 8f),
-            spaceTextSizeSp = (13f * keyFontScale).coerceIn(9f, minOf(13f, maxSafeGlyphSp)),
-            toggleKeyTextSizeSp = (14f * keyFontScale).coerceIn(9.5f, minOf(14f, maxSafeGlyphSp)),
-            editingKeyTextSizeSp = (13f * keyFontScale).coerceIn(9f, minOf(13f, maxSafeGlyphSp)),
-            editingRow1TextSizeSp = (12.5f * keyFontScale).coerceIn(8.5f, minOf(12.5f, maxSafeGlyphSp)),
-            bracketKeyTextSizeSp = (15.5f * keyFontScale).coerceIn(9.5f, minOf(15.5f, maxSafeGlyphSp * 0.9f)),
-            calcOpTextSizeSp = (18f * keyFontScale).coerceIn(10f, minOf(18f, maxSafeGlyphSp)),
-            calcDotTextSizeSp = (20f * keyFontScale).coerceIn(11f, minOf(20f, maxSafeGlyphSp)),
+            spaceTextSizeSp = clampSp(13f, 9f, maxSafeGlyphSp),
+            toggleKeyTextSizeSp = clampSp(14f, 9.5f, maxSafeGlyphSp),
+            editingKeyTextSizeSp = clampSp(13f, 9f, maxSafeGlyphSp),
+            editingRow1TextSizeSp = clampSp(12.5f, 8.5f, maxSafeGlyphSp),
+            bracketKeyTextSizeSp = clampSp(15.5f, 9.5f, maxSafeGlyphSp * 0.9f),
+            calcOpTextSizeSp = clampSp(18f, 10f, maxSafeGlyphSp),
+            calcDotTextSizeSp = clampSp(20f, 11f, maxSafeGlyphSp),
             panelPadSmallPx = panelPadSmallPx,
             panelPadMediumPx = panelPadMediumPx,
             categorySymbolCellHeightPx = categorySymbolCellHeightPx,
