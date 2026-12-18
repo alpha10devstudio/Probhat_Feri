@@ -422,8 +422,10 @@ class DictionaryRepository(
             }
             if (candidate == normalized || candidate.length < 2) return
             if (language == KeyboardLanguage.BENGALI &&
-                normalized.contains("\u09B0\u09CD\u200D\u09AF") &&
-                candidate.replace("\u09B0\u09CD\u09AF", "\u09B0\u09CD\u200D\u09AF") == normalized
+                ((normalized.contains("\u09B0\u200D\u09CD\u09AF") &&
+                    candidate.replace("\u09B0\u09CD\u09AF", "\u09B0\u200D\u09CD\u09AF") == normalized) ||
+                    (normalized.contains("\u09B0\u09CD\u200D\u09AF") &&
+                        candidate.replace("\u09B0\u09CD\u09AF", "\u09B0\u09CD\u200D\u09AF") == normalized))
             ) {
                 return
             }

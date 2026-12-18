@@ -73,6 +73,12 @@ object UnicodeComposer {
             val preKar = before[idxLast].toString()
             val prevHasanta = before[idxLast - 1].toString() == HASANTA
             if (preKar in PRE_KARS && prevHasanta) {
+                if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA + preKar)) {
+                    return ComposeResult(
+                        deleteBefore = 3,
+                        commitText = preKar + independentVowel
+                    )
+                }
                 return ComposeResult(
                     deleteBefore = 2,
                     commitText = preKar + independentVowel
@@ -80,7 +86,24 @@ object UnicodeComposer {
             }
         }
 
-        // 1. Link key (্) + kar -> independent vowel (আ..ঔ)
+        // 1. Double-hasanta র + ্ + ্ + য -> র + ZWJ + ্ + য ("র‍্য", র-য ফলা),
+        //    while single র + ্ + য remains standard Reph "র্য" (র + ্ + য, e.g. মর্যাদা).
+        if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA)) {
+            return when {
+                newInput == CONSONANT_YA -> ComposeResult(deleteBefore = 0, commitText = CONSONANT_YA)
+                newInput == HASANTA -> ComposeResult(deleteBefore = 0, commitText = "")
+                independentVowel != null -> ComposeResult(deleteBefore = 2, commitText = independentVowel)
+                else -> ComposeResult(deleteBefore = 2, commitText = HASANTA + newInput)
+            }
+        }
+        if (newInput == HASANTA && before.endsWith(CONSONANT_RA + HASANTA)) {
+            return ComposeResult(
+                deleteBefore = 1,
+                commitText = ZWJ + HASANTA
+            )
+        }
+
+        // 2. Link key (্) + kar -> independent vowel (আ..ঔ)
         if (lastChar == HASANTA && independentVowel != null) {
             return ComposeResult(
                 deleteBefore = 1,
@@ -88,20 +111,12 @@ object UnicodeComposer {
             )
         }
 
-        // 1a. Universal র + ্ + য composition -> র + ্ + ZWJ (U+200D) + য ("র‍্য")
-        if (newInput == CONSONANT_YA && before.endsWith(CONSONANT_RA + HASANTA)) {
-            return ComposeResult(
-                deleteBefore = 0,
-                commitText = ZWJ + CONSONANT_YA
-            )
-        }
-
-        // 2. অ + া -> আ
+        // 3. অ + া -> আ
         if (lastChar == VOWEL_A && newInput == CAR_A) {
             return ComposeResult(deleteBefore = 1, commitText = VOWEL_AA)
         }
 
-        // 3. Composite kars: ে + া -> ো (U+09CB), ে + ৗ -> ৌ (U+09CC)
+        // 4. Composite kars: ে + া -> ো (U+09CB), ে + ৗ -> ৌ (U+09CC)
         if (lastChar == CAR_E && newInput == CAR_A) {
             return ComposeResult(deleteBefore = 1, commitText = CAR_O)
         }
@@ -109,28 +124,42 @@ object UnicodeComposer {
             return ComposeResult(deleteBefore = 1, commitText = CAR_OU)
         }
 
-        // 4. Pre-kar (ি, ে, ৈ) reordering before consonant or conjunct
+        // 5. Pre-kar (ি, ে, ৈ) reordering before consonant or conjunct
         if (lastChar in PRE_KARS) {
             val idxBeforeKar = before.length - 1
             val preKarPrecededByHasanta = idxBeforeKar >= 1 && before[idxBeforeKar - 1].toString() == HASANTA
             val preKarPrecededByConsonant = endsWithConsonant(before, idxBeforeKar)
 
-            if (newInput == HASANTA && preKarPrecededByConsonant) {
-                return ComposeResult(
-                    deleteBefore = 1,
-                    commitText = HASANTA + lastChar
-                )
+            if (newInput == HASANTA) {
+                if (before.endsWith(CONSONANT_RA + HASANTA + lastChar) &&
+                    !before.endsWith(CONSONANT_RA + ZWJ + HASANTA + lastChar)
+                ) {
+                    return ComposeResult(
+                        deleteBefore = 2,
+                        commitText = ZWJ + HASANTA + lastChar
+                    )
+                }
+                if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA + lastChar)) {
+                    return ComposeResult(deleteBefore = 0, commitText = "")
+                }
+                if (preKarPrecededByConsonant) {
+                    return ComposeResult(
+                        deleteBefore = 1,
+                        commitText = HASANTA + lastChar
+                    )
+                }
             }
 
             if (startsWithConsonant(newInput) && (!preKarPrecededByConsonant || preKarPrecededByHasanta)) {
-                val commitBody = if (newInput == CONSONANT_YA && before.endsWith(CONSONANT_RA + HASANTA + lastChar)) {
-                    ZWJ + CONSONANT_YA
-                } else {
-                    newInput
+                if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA + lastChar) && newInput != CONSONANT_YA) {
+                    return ComposeResult(
+                        deleteBefore = 3,
+                        commitText = HASANTA + newInput + lastChar
+                    )
                 }
                 return ComposeResult(
                     deleteBefore = 1,
-                    commitText = commitBody + lastChar
+                    commitText = newInput + lastChar
                 )
             }
         }
@@ -150,9 +179,25 @@ object UnicodeComposer {
             val prevCodePoint = Character.codePointBefore(textBeforeCursor, prevIndex)
             val hasantaCodePoint = ProbhatBanglaLayout.HASANTA.codePointAt(0)
             val zwjCodePoint = ZWJ.codePointAt(0)
+
+            // "র + ZWJ + ্ + য" -> remove "ZWJ + ্ + য" (3 chars) leaving "র"
             if (prevCodePoint == hasantaCodePoint && lastCodePoint != hasantaCodePoint) {
+                val beforeHasantaIndex = prevIndex - Character.charCount(prevCodePoint)
+                if (beforeHasantaIndex > 0) {
+                    val beforeHasantaCodePoint = Character.codePointBefore(textBeforeCursor, beforeHasantaIndex)
+                    if (beforeHasantaCodePoint == zwjCodePoint) {
+                        return lastCharCount + Character.charCount(prevCodePoint) + Character.charCount(beforeHasantaCodePoint)
+                    }
+                }
                 return lastCharCount + Character.charCount(prevCodePoint)
             }
+
+            // Cursor right after "র + ZWJ + ্" -> remove "ZWJ + ্" (2 chars) leaving "র"
+            if (lastCodePoint == hasantaCodePoint && prevCodePoint == zwjCodePoint) {
+                return lastCharCount + Character.charCount(prevCodePoint)
+            }
+
+            // Legacy order "র + ্ + ZWJ + য" -> remove "্ + ZWJ + য" (3 chars)
             if (prevCodePoint == zwjCodePoint &&
                 lastCodePoint != hasantaCodePoint &&
                 lastCodePoint != zwjCodePoint
@@ -164,6 +209,11 @@ object UnicodeComposer {
                         return lastCharCount + Character.charCount(prevCodePoint) + Character.charCount(beforeZwjCodePoint)
                     }
                 }
+            }
+
+            // Never leave an orphan invisible ZWJ stuck behind a Bengali character
+            if (lastCodePoint == zwjCodePoint && prevCodePoint in 0x0980..0x09FF) {
+                return lastCharCount + Character.charCount(prevCodePoint)
             }
         }
         return lastCharCount

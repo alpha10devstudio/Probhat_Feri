@@ -544,14 +544,14 @@ class DictionaryAndSuggestionTest {
         assertNull(repo.findAutoCorrection("করেছ", KeyboardLanguage.BENGALI))
     }
 
-    // 16. Bengali র + ্ + য (ZWJ) Word Prefix Detection, Suggestions, Personalized Learning & Autocorrect Guard
+    // 16. Bengali র + ZWJ + ্ + য (double-hasanta র‍্য) Word Prefix Detection, Suggestions, Personalized Learning & Autocorrect Guard
     @Test
     fun scenario16_raHasantaYaZwjWorksAcrossSuggestionsPersonalizedLearningAndAutoCorrect() {
-        val raYa = "\u09B0\u09CD\u200D\u09AF"
-        val raYam = "\u09B0\u09CD\u200D\u09AF\u09BE\u09AE" // র‍্যাম
-        val raYak = "\u09B0\u09CD\u200D\u09AF\u09BE\u0995" // র‍্যাক
-        val raYali = "\u09B0\u09CD\u200D\u09AF\u09BE\u09B2\u09BF" // র‍্যালি
-        val raYab = "\u09B0\u09CD\u200D\u09AF\u09BE\u09AC" // র‍্যাব
+        val raYa = "\u09B0\u200D\u09CD\u09AF"
+        val raYam = "\u09B0\u200D\u09CD\u09AF\u09BE\u09AE" // র‍্যাম
+        val raYak = "\u09B0\u200D\u09CD\u09AF\u09BE\u0995" // র‍্যাক
+        val raYali = "\u09B0\u200D\u09CD\u09AF\u09BE\u09B2\u09BF" // র‍্যালি
+        val raYab = "\u09B0\u200D\u09CD\u09AF\u09BE\u09AC" // র‍্যাব
         val raYabNoZwj = "\u09B0\u09CD\u09AF\u09BE\u09AC"
 
         // 1. Prefix extraction preserves full word across ZWJ (never breaks at \u200D to "যাম")
@@ -643,7 +643,7 @@ class DictionaryAndSuggestionTest {
         )
         assertNull(syntheticRepo.findAutoCorrection(raYabSur, KeyboardLanguage.BENGALI))
 
-        // 5. Suggestion tap replacement removes the full active prefix cleanly (no orphan "র\u09CD\u200D")
+        // 5. Suggestion tap replacement removes the full active prefix cleanly (no orphan "র\u200D\u09CD")
         val partialPrefix = WordSuggestionEngine.extractActivePrefix("${raYa}\u09BE", KeyboardLanguage.BENGALI)
         assertEquals("${raYa}\u09BE", partialPrefix)
         val buffer = StringBuilder("আমার $partialPrefix")

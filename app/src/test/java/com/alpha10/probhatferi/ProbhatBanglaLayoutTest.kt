@@ -264,76 +264,91 @@ class ProbhatBanglaLayoutTest {
     }
 
     @Test
-    fun raHasantaYaComposesUniversalZwjSequenceAndSubsequentCharacters() {
-        // 1. Standalone "র + ্ + য" -> U+09B0 U+09CD U+200D U+09AF ("র‍্য")
-        val raYa = typeBanglaViaHelper(listOf("র", "্", "য"))
-        assertEquals("\u09B0\u09CD\u200D\u09AF", raYa)
-        assertEquals(listOf(0x09B0, 0x09CD, 0x200D, 0x09AF), codePointsOf(raYa))
-
-        // 2. "র + ্ + য + য" -> no duplicate ZWJ or hasanta
-        val raYaYa = typeBanglaViaHelper(listOf("র", "্", "য", "য"))
-        assertEquals("\u09B0\u09CD\u200D\u09AF\u09AF", raYaYa)
-        assertEquals(listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x09AF), codePointsOf(raYaYa))
-
-        // 3. "র + ্ + য + া" and arbitrary words (র‍্যাম, র‍্যাক, র‍্যালি)
-        val raYaa = typeBanglaViaHelper(listOf("র", "্", "য", "া"))
-        assertEquals("\u09B0\u09CD\u200D\u09AF\u09BE", raYaa)
-        assertEquals(listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x09BE), codePointsOf(raYaa))
-
+    fun singleHasantaRaYaFormsRephAndDoubleHasantaFormsRaYaPhalaWithZwj() {
+        // 1. Single hasanta "র + ্ + য" -> standard Reph "\u09B0\u09CD\u09AF" ("র্য", no ZWJ)
+        val reph = typeBanglaViaHelper(listOf("র", "্", "য"))
+        assertEquals("\u09B0\u09CD\u09AF", reph)
+        assertEquals(listOf(0x09B0, 0x09CD, 0x09AF), codePointsOf(reph))
+        assertEquals("মর্যাদা", typeBanglaViaHelper(listOf("ম", "র", "্", "য", "া", "দ", "া")))
+        assertEquals("কার্য", typeBanglaViaHelper(listOf("ক", "া", "র", "্", "য")))
         assertEquals(
-            listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x09BE, 0x09AE),
-            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "য", "া", "ম")))
-        )
-        assertEquals(
-            listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x09BE, 0x0995),
-            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "য", "া", "ক")))
-        )
-        assertEquals(
-            listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x09BE, 0x09B2, 0x09BF),
-            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "য", "া", "ল", "ি")))
-        )
-
-        // 4. Visual pre-kar ordering: "ি + র + ্ + য" -> "র + ্ + ZWJ + য + ি"
-        assertEquals(
-            listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x09BF),
+            listOf(0x09B0, 0x09CD, 0x09AF, 0x09BF),
             codePointsOf(typeBanglaViaHelper(listOf("ি", "র", "্", "য")))
         )
 
-        // 5. Followed by another consonant: "র + ্ + য + ক"
+        // 2. Double hasanta "র + ্ + ্ + য" -> U+09B0 U+200D U+09CD U+09AF ("র‍্য", র-য ফলা)
+        val raYa = typeBanglaViaHelper(listOf("র", "্", "্", "য"))
+        assertEquals("\u09B0\u200D\u09CD\u09AF", raYa)
+        assertEquals(listOf(0x09B0, 0x200D, 0x09CD, 0x09AF), codePointsOf(raYa))
+
+        // 3. Subsequent characters never re-trigger ZWJ or bind into a conjunct
+        val raYaYa = typeBanglaViaHelper(listOf("র", "্", "্", "য", "য"))
+        assertEquals("\u09B0\u200D\u09CD\u09AF\u09AF", raYaYa)
+        assertEquals(listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09AF), codePointsOf(raYaYa))
+
+        // 4. "র + ্ + ্ + য + া" and words (র‍্যাম, র‍্যাক, র‍্যালি, র‍্যাব)
+        val raYaa = typeBanglaViaHelper(listOf("র", "্", "্", "য", "া"))
+        assertEquals("\u09B0\u200D\u09CD\u09AF\u09BE", raYaa)
+        assertEquals(listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09BE), codePointsOf(raYaa))
+
         assertEquals(
-            listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x0995),
-            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "য", "ক")))
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09BE, 0x09AE),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "য", "া", "ম")))
+        )
+        assertEquals(
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09BE, 0x0995),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "য", "া", "ক")))
+        )
+        assertEquals(
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09BE, 0x09B2, 0x09BF),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "য", "া", "ল", "ি")))
+        )
+        assertEquals(
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09BE, 0x09AC),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "য", "া", "ব")))
         )
 
-        // 6. Middle of an arbitrary Bengali sentence + mid-text cursor insertion
+        // 5. Visual pre-kar ordering: "ি + র + ্ + ্ + য" -> "র + ZWJ + ্ + য + ি"
+        assertEquals(
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09BF),
+            codePointsOf(typeBanglaViaHelper(listOf("ি", "র", "্", "্", "য")))
+        )
+
+        // 6. Followed by another consonant: "র + ্ + ্ + য + ক"
+        assertEquals(
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x0995),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "য", "ক")))
+        )
+
+        // 7. Middle of an arbitrary Bengali sentence + mid-text cursor insertion
         val sentenceTyped = typeBanglaViaHelper(
-            keystrokes = listOf("র", "্", "য", "া", "ল", "ি"),
+            keystrokes = listOf("র", "্", "্", "য", "া", "ল", "ি"),
             initialText = "আজ  হবে",
             initialCursor = 3
         )
-        assertEquals("আজ \u09B0\u09CD\u200D\u09AF\u09BE\u09B2\u09BF হবে", sentenceTyped)
+        assertEquals("আজ \u09B0\u200D\u09CD\u09AF\u09BE\u09B2\u09BF হবে", sentenceTyped)
         assertEquals(1, sentenceTyped.count { it == '\u200D' })
 
-        // 7. Before and after other conjuncts
-        val beforeConjunct = typeBanglaViaHelper(listOf("র", "্", "য", "ক", "্", "ত"))
+        // 8. Before and after other conjuncts
+        val beforeConjunct = typeBanglaViaHelper(listOf("র", "্", "্", "য", "ক", "্", "ত"))
         assertEquals(
-            listOf(0x09B0, 0x09CD, 0x200D, 0x09AF, 0x0995, 0x09CD, 0x09A4),
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF, 0x0995, 0x09CD, 0x09A4),
             codePointsOf(beforeConjunct)
         )
-        val afterConjunct = typeBanglaViaHelper(listOf("ক", "্", "ত", "র", "্", "য"))
+        val afterConjunct = typeBanglaViaHelper(listOf("ক", "্", "ত", "র", "্", "্", "য"))
         assertEquals(
-            listOf(0x0995, 0x09CD, 0x09A4, 0x09B0, 0x09CD, 0x200D, 0x09AF),
+            listOf(0x0995, 0x09CD, 0x09A4, 0x09B0, 0x200D, 0x09CD, 0x09AF),
             codePointsOf(afterConjunct)
         )
-        val conjunctPlusRaYa = typeBanglaViaHelper(listOf("স", "্", "ক", "্", "র", "্", "য", "া", "চ"))
+        val conjunctPlusRaYa = typeBanglaViaHelper(listOf("স", "্", "ক", "্", "র", "্", "্", "য", "া", "চ"))
         assertEquals(
-            listOf(0x09B8, 0x09CD, 0x0995, 0x09CD, 0x09B0, 0x09CD, 0x200D, 0x09AF, 0x09BE, 0x099A),
+            listOf(0x09B8, 0x09CD, 0x0995, 0x09CD, 0x09B0, 0x200D, 0x09CD, 0x09AF, 0x09BE, 0x099A),
             codePointsOf(conjunctPlusRaYa)
         )
     }
 
     @Test
-    fun otherYaPhalaConjunctsNeverInsertZwjAndNoDuplicateZwjOccurs() {
+    fun otherYaPhalaConjunctsNeverInsertZwjAndUnusedDoubleHasantaCleansUp() {
         // Existing ya-phala conjuncts (ক্য, ব্য, স্য) remain standard C + ্ + য without ZWJ
         assertEquals(listOf(0x0995, 0x09CD, 0x09AF), codePointsOf(typeBanglaViaHelper(listOf("ক", "্", "য"))))
         assertEquals(listOf(0x09AC, 0x09CD, 0x09AF), codePointsOf(typeBanglaViaHelper(listOf("ব", "্", "য"))))
@@ -343,20 +358,49 @@ class ProbhatBanglaLayoutTest {
         assertEquals(listOf(0x0995, 0x09CD, 0x09B0), codePointsOf(typeBanglaViaHelper(listOf("ক", "্", "র"))))
         assertEquals(listOf(0x09B0, 0x09CD, 0x0995), codePointsOf(typeBanglaViaHelper(listOf("র", "্", "ক"))))
 
-        // If buffer already contains র + ্ + ZWJ before য, no duplicate ZWJ is inserted
-        val noDup = UnicodeComposer.composeBengaliInput("\u09B0\u09CD\u200D", "\u09AF")
+        // Repeated hasanta ("র + ্ + ্ + ্ + য") never duplicates ZWJ or hasanta
+        assertEquals(
+            listOf(0x09B0, 0x200D, 0x09CD, 0x09AF),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "্", "য")))
+        )
+
+        // Unused double-hasanta strips stray ZWJ when followed by another consonant or vowel kar
+        assertEquals(
+            listOf(0x09B0, 0x09CD, 0x0995),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "ক")))
+        )
+        assertEquals(
+            listOf(0x09B0, 0x0986),
+            codePointsOf(typeBanglaViaHelper(listOf("র", "্", "্", "া")))
+        )
+        assertEquals(
+            listOf(0x09B0, 0x09CD, 0x0995, 0x09BF),
+            codePointsOf(typeBanglaViaHelper(listOf("ি", "র", "্", "্", "ক")))
+        )
+        assertEquals(
+            listOf(0x09B0, 0x09BF, 0x0986),
+            codePointsOf(typeBanglaViaHelper(listOf("ি", "র", "্", "্", "া")))
+        )
+
+        // If buffer already contains র + ZWJ + ্ before য, no duplicate ZWJ is inserted
+        val noDup = UnicodeComposer.composeBengaliInput("\u09B0\u200D\u09CD", "\u09AF")
         assertEquals(0, noDup.deleteBefore)
         assertEquals("\u09AF", noDup.commitText)
     }
 
     @Test
     fun backspaceCleanlyRemovesRaYaSequenceWithoutLeavingOrphanZwj() {
-        // Backspace on "র‍্য" (র + ্ + ZWJ + য) removes "্ + ZWJ + য" (3 chars) leaving "র"
-        assertEquals(3, UnicodeComposer.backspaceDeleteLength("\u09B0\u09CD\u200D\u09AF", KeyboardLanguage.BENGALI))
+        // Backspace on single-hasanta Reph ("র + ্ + য") removes "্ + য" (2 chars) leaving "র"
+        assertEquals(2, UnicodeComposer.backspaceDeleteLength("\u09B0\u09CD\u09AF", KeyboardLanguage.BENGALI))
+        // Backspace on double-hasanta "র‍্য" (র + ZWJ + ্ + য) removes "ZWJ + ্ + য" (3 chars) leaving "র"
+        assertEquals(3, UnicodeComposer.backspaceDeleteLength("\u09B0\u200D\u09CD\u09AF", KeyboardLanguage.BENGALI))
         // Backspace on "র‍্যা" removes "া" (1 char) first
-        assertEquals(1, UnicodeComposer.backspaceDeleteLength("\u09B0\u09CD\u200D\u09AF\u09BE", KeyboardLanguage.BENGALI))
-        // Backspace if cursor sits right after ZWJ ("র + ্ + ZWJ") removes "্ + ZWJ" (2 chars)
-        assertEquals(2, UnicodeComposer.backspaceDeleteLength("\u09B0\u09CD\u200D", KeyboardLanguage.BENGALI))
+        assertEquals(1, UnicodeComposer.backspaceDeleteLength("\u09B0\u200D\u09CD\u09AF\u09BE", KeyboardLanguage.BENGALI))
+        // Backspace if cursor sits right after double-hasanta ("র + ZWJ + ্") removes "ZWJ + ্" (2 chars)
+        assertEquals(2, UnicodeComposer.backspaceDeleteLength("\u09B0\u200D\u09CD", KeyboardLanguage.BENGALI))
+        // Orphan ZWJ or legacy order is also cleaned up without leaving ZWJ stuck behind
+        assertEquals(2, UnicodeComposer.backspaceDeleteLength("\u09B0\u200D", KeyboardLanguage.BENGALI))
+        assertEquals(3, UnicodeComposer.backspaceDeleteLength("\u09B0\u09CD\u200D\u09AF", KeyboardLanguage.BENGALI))
 
         // Full interactive edit-correct flow via InputConnectionHelper
         val helper = InputConnectionHelper()
@@ -364,19 +408,19 @@ class ProbhatBanglaLayoutTest {
         val settings = KeyboardSettings()
         val profile = InputConnectionHelper.EditorProfile()
 
-        listOf("র", "্", "য", "া").forEach { helper.commitBengaliText(ic.proxy, it, settings, profile) }
-        assertEquals("\u09B0\u09CD\u200D\u09AF\u09BE", ic.buffer.toString())
+        listOf("র", "্", "্", "য", "া").forEach { helper.commitBengaliText(ic.proxy, it, settings, profile) }
+        assertEquals("\u09B0\u200D\u09CD\u09AF\u09BE", ic.buffer.toString())
 
         helper.backspace(ic.proxy, KeyboardLanguage.BENGALI, settings)
-        assertEquals("\u09B0\u09CD\u200D\u09AF", ic.buffer.toString())
+        assertEquals("\u09B0\u200D\u09CD\u09AF", ic.buffer.toString())
 
         helper.backspace(ic.proxy, KeyboardLanguage.BENGALI, settings)
         assertEquals("\u09B0", ic.buffer.toString())
         assertFalse(ic.buffer.toString().contains('\u200D'))
 
         // Re-composing after backspace produces clean sequence without duplicate ZWJ
-        listOf("্", "য", "া", "ম").forEach { helper.commitBengaliText(ic.proxy, it, settings, profile) }
-        assertEquals("\u09B0\u09CD\u200D\u09AF\u09BE\u09AE", ic.buffer.toString())
+        listOf("্", "্", "য", "া", "ম").forEach { helper.commitBengaliText(ic.proxy, it, settings, profile) }
+        assertEquals("\u09B0\u200D\u09CD\u09AF\u09BE\u09AE", ic.buffer.toString())
         assertEquals(1, ic.buffer.toString().count { it == '\u200D' })
     }
 

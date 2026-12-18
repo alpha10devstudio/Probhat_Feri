@@ -589,12 +589,14 @@ class InputConnectionHelper(
                 val totalDelete = extraSpacesToDelete + composed.deleteBefore
                 val deleted = ic.deleteSurroundingText(totalDelete, 0)
                 val committed = if (deleted) {
-                    ic.commitText(composed.commitText, 1)
+                    if (composed.commitText.isEmpty()) true else ic.commitText(composed.commitText, 1)
                 } else {
                     ic.commitText(text, 1)
                 }
                 ic.endBatchEdit()
                 committed
+            } else if (composed.commitText.isEmpty()) {
+                true
             } else if (prependSmartSpace) {
                 ic.commitText(" ${composed.commitText}", 1)
             } else {
