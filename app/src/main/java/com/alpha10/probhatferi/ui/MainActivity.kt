@@ -2,6 +2,7 @@ package com.alpha10.probhatferi.ui
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.DialogInterface
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -17,6 +18,7 @@ import android.text.Editable
 import android.text.TextWatcher
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.inputmethod.EditorInfo
@@ -49,12 +51,14 @@ import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.ActivityMainBinding
 import com.alpha10.probhatferi.ime.ProbhatFeriImeService
+import com.alpha10.probhatferi.ime.ShortcutManager
 import com.alpha10.probhatferi.keyboard.FontManager
 import com.alpha10.probhatferi.keyboard.KeyFeedbackController
 import com.alpha10.probhatferi.settings.SettingsRepository
 import com.alpha10.probhatferi.typing.PersonalizedSuggestionRepository
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -81,11 +85,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var personalizedRepository: PersonalizedSuggestionRepository
     private lateinit var fontManager: FontManager
+    private lateinit var shortcutManager: ShortcutManager
     private var previewFeedbackController: KeyFeedbackController? = null
 
     private var currentTab: NavTab = NavTab.HOME
     private var latestSettings: KeyboardSettings = KeyboardSettings()
     private var isBindingSettings = false
+    private var isBindingShortcutUi = false
     private var showAllPresetThemes = false
     private var editingCustomThemeId: String? = null
     private var isThemeMultiDeleteMode = false
@@ -136,6 +142,14 @@ class MainActivity : AppCompatActivity() {
         settingsRepository = SettingsRepository(applicationContext)
         personalizedRepository = PersonalizedSuggestionRepository.getInstance(applicationContext)
         fontManager = FontManager(applicationContext)
+        shortcutManager = ShortcutManager(applicationContext)
+        shortcutManager.startListening {
+            runOnUiThread {
+                if (!isDestroyed) {
+                    bindPhysicalShortcutSettings()
+                }
+            }
+        }
 
         savedInstanceState?.getString(KEY_ACTIVE_TAB)?.let { saved ->
             runCatching { NavTab.valueOf(saved) }.getOrNull()?.let { currentTab = it }
@@ -172,6 +186,7 @@ class MainActivity : AppCompatActivity() {
         refreshImeStatus()
         refreshDiagnosticsIfVisible()
         refreshPersonalizedSummary()
+        bindPhysicalShortcutSettings()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -180,6 +195,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        shortcutManager.stopListening()
         previewFeedbackController?.release()
         previewFeedbackController = null
         super.onDestroy()
@@ -352,7 +368,13 @@ class MainActivity : AppCompatActivity() {
         })
 
         fun highlightTypingChip(selected: TextView) {
-            listOf(t.chipJumpTyping, t.chipJumpSuggestions, t.chipJumpVoice, t.chipJumpLanguage).forEach { chip ->
+            listOf(
+                t.chipJumpTyping,
+                t.chipJumpSuggestions,
+                t.chipJumpVoice,
+                t.chipJumpLanguage,
+                t.chipJumpPhysical
+            ).forEach { chip ->
                 val isSel = chip == selected
                 chip.setBackgroundResource(if (isSel) R.drawable.bg_pill_blue else R.drawable.bg_pill_neutral)
                 chip.backgroundTintList = if (isSel) {
@@ -381,6 +403,10 @@ class MainActivity : AppCompatActivity() {
         t.chipJumpLanguage.setOnClickListener {
             highlightTypingChip(t.chipJumpLanguage)
             t.svTyping.smoothScrollTo(0, t.cardLanguageLayout.top)
+        }
+        t.chipJumpPhysical.setOnClickListener {
+            highlightTypingChip(t.chipJumpPhysical)
+            t.svTyping.smoothScrollTo(0, t.cardPhysicalShortcuts.top)
         }
 
         t.switchAutoCorrectWord.setOnCheckedChangeListener { _, checked ->
@@ -625,6 +651,285 @@ class MainActivity : AppCompatActivity() {
         t.switchShowKeyIds.setOnCheckedChangeListener { _, checked ->
             if (!isBindingSettings) lifecycleScope.launch { settingsRepository.setShowKeyIds(checked) }
         }
+
+        // Physical Keyboard Shortcut
+        t.switchPhysicalShortcutEnabled.setOnCheckedChangeListener { _, checked ->
+            if (!isBindingShortcutUi) {
+                shortcutManager.setShortcutEnabled(checked)
+                bindPhysicalShortcutSettings()
+            }
+        }
+        t.rgShortcutPreset.setOnCheckedChangeListener { _, checkedId ->
+            if (isBindingShortcutUi) return@setOnCheckedChangeListener
+            val preset = when (checkedId) {
+                R.id.rbShortcutCtrlAltP -> ShortcutManager.ShortcutPreset.CTRL_ALT_P
+                R.id.rbShortcutCustom -> ShortcutManager.ShortcutPreset.CUSTOM
+                else -> ShortcutManager.ShortcutPreset.ALT_P
+            }
+            shortcutManager.savePresetSelection(preset)
+            bindPhysicalShortcutSettings()
+        }
+        t.btnRecordCustomShortcut.setOnClickListener {
+            showRecordShortcutDialog()
+        }
+        t.btnResetShortcutDefault.setOnClickListener {
+            shortcutManager.resetToDefault()
+            bindPhysicalShortcutSettings()
+            Toast.makeText(this, R.string.msg_shortcut_reset, Toast.LENGTH_SHORT).show()
+        }
+        bindPhysicalShortcutSettings()
+    }
+
+    private fun bindPhysicalShortcutSettings() {
+        if (!::binding.isInitialized || !::shortcutManager.isInitialized) return
+        val t = binding.pageTyping
+        isBindingShortcutUi = true
+        try {
+            val prefs = shortcutManager.loadUserPreferences()
+            bindEnabledBadge(t.tvPhysicalShortcutBadge, prefs.shortcutEnabled)
+            t.switchPhysicalShortcutEnabled.isChecked = prefs.shortcutEnabled
+            t.tvActiveShortcutSummary.text = getString(
+                R.string.physical_shortcut_active_label,
+                prefs.activeDisplayLabel()
+            )
+
+            val radioId = when (prefs.preset) {
+                ShortcutManager.ShortcutPreset.ALT_P -> R.id.rbShortcutAltP
+                ShortcutManager.ShortcutPreset.CTRL_ALT_P -> R.id.rbShortcutCtrlAltP
+                ShortcutManager.ShortcutPreset.CUSTOM -> R.id.rbShortcutCustom
+            }
+            t.rgShortcutPreset.check(radioId)
+
+            val controlsAlpha = if (prefs.shortcutEnabled) 1f else 0.55f
+            t.rgShortcutPreset.alpha = controlsAlpha
+            t.rbShortcutAltP.isEnabled = prefs.shortcutEnabled
+            t.rbShortcutCtrlAltP.isEnabled = prefs.shortcutEnabled
+            t.rbShortcutCustom.isEnabled = prefs.shortcutEnabled
+            t.layoutCustomShortcutControls.alpha = controlsAlpha
+            t.btnRecordCustomShortcut.isEnabled = prefs.shortcutEnabled
+
+            t.layoutCustomShortcutControls.visibility =
+                if (prefs.preset == ShortcutManager.ShortcutPreset.CUSTOM) View.VISIBLE else View.GONE
+
+            val customCombo = prefs.customCombo
+            t.tvCustomShortcutValue.text = if (customCombo != null) {
+                getString(R.string.physical_shortcut_custom_current, customCombo.formatDisplayLabel())
+            } else {
+                getString(R.string.physical_shortcut_custom_not_set)
+            }
+            t.btnRecordCustomShortcut.setText(
+                if (customCombo != null) R.string.btn_change_custom_shortcut else R.string.btn_record_custom_shortcut
+            )
+
+            val inspectedCombo = prefs.activeCombo()
+                ?: if (prefs.preset == ShortcutManager.ShortcutPreset.CUSTOM) prefs.customCombo else null
+            val conflict = inspectedCombo?.let { ShortcutManager.detectPotentialConflict(it) }
+            if (prefs.shortcutEnabled && conflict != null) {
+                t.cardShortcutConflictWarning.visibility = View.VISIBLE
+                val isHigh = conflict.severity == ShortcutManager.ConflictSeverity.HIGH
+                t.cardShortcutConflictWarning.setCardBackgroundColor(
+                    ContextCompat.getColor(this, if (isHigh) R.color.card_danger_bg else R.color.pill_amber_bg)
+                )
+                t.cardShortcutConflictWarning.strokeColor = ContextCompat.getColor(
+                    this,
+                    if (isHigh) R.color.card_danger_stroke else R.color.status_warn
+                )
+                t.tvShortcutConflictWarning.setTextColor(
+                    ContextCompat.getColor(this, if (isHigh) R.color.danger_text else R.color.status_warn)
+                )
+                t.tvShortcutConflictWarning.text = if (isHigh) {
+                    "⚠ Warning: ${conflict.warningMessage}"
+                } else {
+                    "ℹ ${conflict.warningMessage}"
+                }
+            } else {
+                t.cardShortcutConflictWarning.visibility = View.GONE
+            }
+        } finally {
+            isBindingShortcutUi = false
+        }
+    }
+
+    private fun showRecordShortcutDialog() {
+        val prefs = shortcutManager.getCurrentPreferences()
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(14), dp(22), dp(6))
+        }
+
+        val promptTv = TextView(this).apply {
+            text = getString(R.string.dialog_record_shortcut_prompt)
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.app_text_secondary))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        }
+        container.addView(promptTv)
+
+        val previewCard = MaterialCardView(this).apply {
+            radius = dp(12).toFloat()
+            cardElevation = 0f
+            strokeWidth = dp(1)
+            strokeColor = ContextCompat.getColor(this@MainActivity, R.color.card_learning_stroke)
+            setCardBackgroundColor(ContextCompat.getColor(this@MainActivity, R.color.accent_blue_soft))
+        }
+        val previewTv = TextView(this).apply {
+            text = prefs.customCombo?.formatDisplayLabel() ?: getString(R.string.dialog_record_shortcut_waiting)
+            gravity = Gravity.CENTER
+            setTextColor(ContextCompat.getColor(this@MainActivity, R.color.accent_blue))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(14), dp(16), dp(14), dp(16))
+        }
+        previewCard.addView(previewTv)
+        container.addView(
+            previewCard,
+            LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { topMargin = dp(14) }
+        )
+
+        val statusTv = TextView(this).apply {
+            visibility = View.GONE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(0, dp(10), 0, 0)
+        }
+        container.addView(statusTv)
+
+        var pendingCombo: ShortcutManager.ShortcutCombo? = null
+        var heldModifierBits = 0
+
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.dialog_record_shortcut_title)
+            .setView(container)
+            .setPositiveButton(R.string.dialog_record_shortcut_btn_save) { _, _ ->
+                val chosen = pendingCombo ?: return@setOnClickListener
+                val result = shortcutManager.saveCustomShortcut(chosen)
+                if (result is ShortcutManager.ValidationResult.Valid) {
+                    bindPhysicalShortcutSettings()
+                    Toast.makeText(
+                        this,
+                        getString(R.string.msg_shortcut_saved, chosen.formatDisplayLabel()),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
+            .setNegativeButton(R.string.action_cancel, null)
+            .create()
+
+        dialog.setOnShowListener {
+            val saveButton = dialog.getButton(DialogInterface.BUTTON_POSITIVE)
+            saveButton.isEnabled = false
+
+            dialog.setOnKeyListener { _, keyCode, event ->
+                if (!ShortcutManager.defaultIsPhysicalKeyEvent(event)) {
+                    if (event.action == KeyEvent.ACTION_DOWN) {
+                        statusTv.visibility = View.VISIBLE
+                        statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_warn))
+                        statusTv.text = getString(R.string.msg_shortcut_physical_only)
+                    }
+                    return@setOnKeyListener false
+                }
+
+                var nextModBits = 0
+                if (event.isCtrlPressed) nextModBits = nextModBits or ShortcutManager.MOD_CTRL
+                if (event.isAltPressed) nextModBits = nextModBits or ShortcutManager.MOD_ALT
+                if (event.isShiftPressed) nextModBits = nextModBits or ShortcutManager.MOD_SHIFT
+                val keyModBit = ShortcutManager.modifierBitForKeyCode(keyCode)
+                if (keyModBit != 0) {
+                    nextModBits = if (event.action == KeyEvent.ACTION_UP) {
+                        nextModBits and keyModBit.inv()
+                    } else {
+                        nextModBits or keyModBit
+                    }
+                }
+                heldModifierBits = nextModBits
+
+                if (ShortcutManager.isModifierKey(keyCode)) {
+                    if (event.action == KeyEvent.ACTION_DOWN && pendingCombo == null) {
+                        val modLabels = buildList {
+                            if ((heldModifierBits and ShortcutManager.MOD_CTRL) != 0) add("Ctrl")
+                            if ((heldModifierBits and ShortcutManager.MOD_ALT) != 0) add("Alt")
+                            if ((heldModifierBits and ShortcutManager.MOD_SHIFT) != 0) add("Shift")
+                        }
+                        if (modLabels.isNotEmpty()) {
+                            previewTv.text = "${modLabels.joinToString(" + ")} + …"
+                            statusTv.visibility = View.VISIBLE
+                            statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.app_text_secondary))
+                            statusTv.text = "এখন একটি মূল কী (যেমন P, L বা Space) চাপুন।"
+                        } else {
+                            statusTv.visibility = View.VISIBLE
+                            statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger_text))
+                            statusTv.text = "শুধু Ctrl, Alt বা Shift ছাড়া অন্য Modifier গ্রহণযোগ্য নয়।"
+                        }
+                    } else if (event.action == KeyEvent.ACTION_UP && pendingCombo == null) {
+                        previewTv.text = getString(R.string.dialog_record_shortcut_waiting)
+                    }
+                    return@setOnKeyListener true
+                }
+
+                if (event.action == KeyEvent.ACTION_UP) {
+                    return@setOnKeyListener true
+                }
+                if (event.action != KeyEvent.ACTION_DOWN || event.repeatCount > 0) {
+                    return@setOnKeyListener true
+                }
+
+                if (event.isMetaPressed) {
+                    pendingCombo = null
+                    saveButton.isEnabled = false
+                    saveButton.setText(R.string.dialog_record_shortcut_btn_save)
+                    previewTv.text = "Meta + ${ShortcutManager.formatKeyCodeName(keyCode)}"
+                    statusTv.visibility = View.VISIBLE
+                    statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger_text))
+                    statusTv.text = "Meta / Windows কী শর্টকাট হিসেবে ব্যবহার করা যাবে না — Ctrl, Alt বা Shift ব্যবহার করুন।"
+                    return@setOnKeyListener true
+                }
+
+                val candidate = ShortcutManager.ShortcutCombo(
+                    ctrl = event.isCtrlPressed || (heldModifierBits and ShortcutManager.MOD_CTRL) != 0,
+                    alt = event.isAltPressed || (heldModifierBits and ShortcutManager.MOD_ALT) != 0,
+                    shift = event.isShiftPressed || (heldModifierBits and ShortcutManager.MOD_SHIFT) != 0,
+                    keyCode = keyCode
+                )
+                previewTv.text = candidate.formatDisplayLabel()
+
+                when (val validation = ShortcutManager.validateShortcutCombo(candidate)) {
+                    is ShortcutManager.ValidationResult.Invalid -> {
+                        pendingCombo = null
+                        saveButton.isEnabled = false
+                        saveButton.setText(R.string.dialog_record_shortcut_btn_save)
+                        statusTv.visibility = View.VISIBLE
+                        statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger_text))
+                        statusTv.text = validation.reason
+                    }
+                    is ShortcutManager.ValidationResult.Valid -> {
+                        pendingCombo = validation.combo
+                        saveButton.isEnabled = true
+                        statusTv.visibility = View.VISIBLE
+                        val conflict = validation.conflict
+                        when {
+                            conflict != null && conflict.severity == ShortcutManager.ConflictSeverity.HIGH -> {
+                                statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.danger_text))
+                                statusTv.text = "⚠ Warning: ${conflict.warningMessage}"
+                                saveButton.setText(R.string.dialog_record_shortcut_btn_save_anyway)
+                            }
+                            conflict != null -> {
+                                statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_warn))
+                                statusTv.text = "ℹ ${conflict.warningMessage}"
+                                saveButton.setText(R.string.dialog_record_shortcut_btn_save)
+                            }
+                            else -> {
+                                statusTv.setTextColor(ContextCompat.getColor(this@MainActivity, R.color.status_ok))
+                                statusTv.text = "✓ প্রস্তুত — সংরক্ষণ করতে Save Shortcut চাপুন।"
+                                saveButton.setText(R.string.dialog_record_shortcut_btn_save)
+                            }
+                        }
+                    }
+                }
+                true
+            }
+        }
+        dialog.show()
     }
 
     private fun filterTypingSettings(queryRaw: String) {
@@ -654,7 +959,8 @@ class MainActivity : AppCompatActivity() {
             t.switchVoiceAutoRetry,
             t.switchNumberRow,
             t.switchLanguageKey,
-            t.switchShowKeyIds
+            t.switchShowKeyIds,
+            t.switchPhysicalShortcutEnabled
         )
         taggedRows.forEach { view ->
             if (q.isEmpty()) {
@@ -666,6 +972,7 @@ class MainActivity : AppCompatActivity() {
         }
         t.tvSmartEnterBehaviorSub.visibility = t.switchSmartEnterBehavior.visibility
         t.tvSmartEnterLongPressSendSub.visibility = t.switchSmartEnterLongPressSend.visibility
+        t.tvPhysicalShortcutEnabledSub.visibility = t.switchPhysicalShortcutEnabled.visibility
         t.layoutLongPressSendDuration.visibility = if (q.isEmpty()) {
             View.VISIBLE
         } else {
@@ -1444,6 +1751,8 @@ class MainActivity : AppCompatActivity() {
             ) {
                 lifecycleScope.launch {
                     settingsRepository.resetToDefaults()
+                    shortcutManager.resetToDefault()
+                    bindPhysicalShortcutSettings()
                     Toast.makeText(this@MainActivity, R.string.msg_settings_reset, Toast.LENGTH_SHORT).show()
                 }
             }

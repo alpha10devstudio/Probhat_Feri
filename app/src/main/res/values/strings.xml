@@ -150,6 +150,29 @@
     <string name="setting_language_key">Show Language Key</string>
     <string name="setting_number_row">Show Number Row</string>
     <string name="setting_show_key_ids">Show Key IDs</string>
+    <string name="chip_physical">Physical</string>
+    <string name="section_physical_shortcut">Physical Keyboard Shortcut</string>
+    <string name="section_physical_shortcut_sub">Bluetooth বা USB OTG এক্সটার্নাল কিবোর্ড দিয়ে বাংলা ও English লেআউট পরিবর্তন করুন।</string>
+    <string name="setting_physical_shortcut_enabled">Enable Physical Keyboard Shortcut</string>
+    <string name="setting_physical_shortcut_enabled_sub">সক্রিয় থাকলে নির্ধারিত হার্ডওয়্যার কী কম্বিনেশনে ভাষা বদলাবে; Ctrl+C, Ctrl+V সহ অ্যাপ শর্টকাট স্বাভাবিকভাবে কাজ করবে।</string>
+    <string name="physical_shortcut_active_label">Active Shortcut: %1$s</string>
+    <string name="physical_shortcut_options_label">Shortcut Option</string>
+    <string name="shortcut_opt_alt_p">Alt + P (Default)</string>
+    <string name="shortcut_opt_ctrl_alt_p">Ctrl + Alt + P</string>
+    <string name="shortcut_opt_custom">Custom Shortcut</string>
+    <string name="physical_shortcut_custom_current">Saved Custom Shortcut: %1$s</string>
+    <string name="physical_shortcut_custom_not_set">Not recorded yet</string>
+    <string name="btn_record_custom_shortcut">Record Custom Shortcut</string>
+    <string name="btn_change_custom_shortcut">Change Custom Shortcut</string>
+    <string name="btn_reset_shortcut_default">Reset to Default</string>
+    <string name="dialog_record_shortcut_title">Record Custom Shortcut</string>
+    <string name="dialog_record_shortcut_prompt">Press desired shortcut…\nআপনার Bluetooth বা USB কিবোর্ডে পছন্দের Modifier (Ctrl / Alt / Shift) + মূল কী চাপুন।</string>
+    <string name="dialog_record_shortcut_waiting">Waiting for physical key press…</string>
+    <string name="dialog_record_shortcut_btn_save">Save Shortcut</string>
+    <string name="dialog_record_shortcut_btn_save_anyway">Save Anyway</string>
+    <string name="msg_shortcut_saved">কাস্টম শর্টকাট \"%1$s\" সংরক্ষিত হয়েছে</string>
+    <string name="msg_shortcut_reset">Physical Keyboard Shortcut ডিফল্ট (Alt + P)-এ রিসেট করা হয়েছে</string>
+    <string name="msg_shortcut_physical_only">অনুগ্রহ করে অন-স্ক্রিন বা ভার্চুয়াল কী নয়, সরাসরি Physical/Bluetooth/USB Keyboard-এ চাপুন।</string>
 
     <!-- Appearance Page -->
     <string name="appearance_page_title">Appearance</string>

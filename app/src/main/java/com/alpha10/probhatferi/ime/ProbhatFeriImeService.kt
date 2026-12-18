@@ -73,10 +73,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     private lateinit var clipboardRepository: ClipboardRepository
     private lateinit var dictionaryRepository: DictionaryRepository
     private lateinit var personalizedRepository: PersonalizedSuggestionRepository
+    private lateinit var shortcutManager: ShortcutManager
     private val inputHelper = InputConnectionHelper()
 
     private var binding: KeyboardRootBinding? = null
     private var currentSettings: KeyboardSettings = KeyboardSettings()
+    private var activeLanguage: KeyboardLanguage = KeyboardLanguage.BENGALI
+    private var hasInitializedDefaultLanguage = false
     private var editorProfile: InputConnectionHelper.EditorProfile = InputConnectionHelper.EditorProfile()
     private var latestClipboardItems: List<ClipboardEntry> = emptyList()
     private var lastAutoCorrection: AutoCorrectionUndo? = null
@@ -111,6 +114,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         settingsRepository = SettingsRepository(applicationContext)
         clipboardRepository = ClipboardRepository(applicationContext)
         personalizedRepository = PersonalizedSuggestionRepository.getInstance(applicationContext)
+        shortcutManager = ShortcutManager(applicationContext) {
+            toggleLanguageFromShortcut()
+        }
+        shortcutManager.startListening()
         dictionaryRepository = DictionaryRepository.fromAndroidContext(applicationContext) {
             voiceHandler.post {
                 lastSuggestionFingerprint = null
@@ -134,7 +141,13 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             settingsRepository.settingsFlow.collectLatest { settings ->
                 val voiceDisabledNow = currentSettings.voiceTypingEnabled && !settings.voiceTypingEnabled
                 val autoDeleteChanged = currentSettings.clipboardAutoDeleteHours != settings.clipboardAutoDeleteHours
+                val defaultLangChanged = !hasInitializedDefaultLanguage ||
+                    currentSettings.defaultLanguage != settings.defaultLanguage
                 currentSettings = settings
+                if (defaultLangChanged) {
+                    hasInitializedDefaultLanguage = true
+                    activeLanguage = settings.defaultLanguage
+                }
                 dictionaryRepository.preloadBaseAsync(settings.autoCorrectEnabled)
                 binding?.probhatKeyboardView?.let { kbView ->
                     kbView.updateSettings(settings, isSystemDarkMode())
@@ -171,6 +184,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         binding = rootBinding
         rootBinding.probhatKeyboardView.setListener(this)
         rootBinding.probhatKeyboardView.updateSettings(currentSettings, isSystemDarkMode())
+        rootBinding.probhatKeyboardView.setLanguage(activeLanguage)
         rootBinding.probhatKeyboardView.setClipboardEntries(latestClipboardItems)
         rootBinding.probhatKeyboardView.setSensitiveField(editorProfile.isPassword || editorProfile.isOtpPinOrCard)
         syncSmartEnterState(rootBinding.probhatKeyboardView)
@@ -180,6 +194,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onStartInput(attribute: EditorInfo?, restarting: Boolean) {
         super.onStartInput(attribute, restarting)
+        shortcutManager.resetTransientKeyState()
         if (!restarting) {
             inputHelper.resetSessionState()
             lastAutoCorrection = null
@@ -192,6 +207,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onStartInputView(info: EditorInfo?, restarting: Boolean) {
         super.onStartInputView(info, restarting)
+        shortcutManager.loadUserPreferences()
+        shortcutManager.resetTransientKeyState()
         editorProfile = inputHelper.inspectEditor(info)
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
@@ -215,7 +232,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             )
         }
         if (editorProfile.isPassword || editorProfile.isEmailOrUrl) {
+            activeLanguage = KeyboardLanguage.ENGLISH
             kbView.setLanguage(KeyboardLanguage.ENGLISH)
+        } else {
+            kbView.setLanguage(activeLanguage)
         }
         if (restarting && kbView.isNumericMode()) {
             syncNumericDisplayFromEditor()
@@ -234,6 +254,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onFinishInput() {
         super.onFinishInput()
+        shortcutManager.resetTransientKeyState()
         cancelPendingSuggestionRefresh()
         inputHelper.resetSessionState()
         lastAutoCorrection = null
@@ -245,6 +266,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onWindowHidden() {
         super.onWindowHidden()
+        shortcutManager.resetTransientKeyState()
         stopVoiceSession(clearStatus = true)
         binding?.probhatKeyboardView?.resetToMainPanel(forceRender = false)
     }
@@ -296,20 +318,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             return super.onKeyDown(keyCode, event)
         }
 
-        if (event.isCtrlPressed && keyCode == KeyEvent.KEYCODE_SPACE) {
-            stopVoiceIfActive()
-            val kb = binding?.probhatKeyboardView
-            val next = if (kb?.getLanguage() == KeyboardLanguage.BENGALI) {
-                KeyboardLanguage.ENGLISH
-            } else {
-                KeyboardLanguage.BENGALI
-            }
-            lastAutoCorrection = null
-            suppressedAutoCorrectWord = null
-            lastSuggestionFingerprint = null
-            kb?.setLanguage(next)
-            scheduleRefreshSuggestions()
-            return true
+        when (shortcutManager.handlePhysicalKeyDown(keyCode, event)) {
+            ShortcutManager.KeyHandleOutcome.TRIGGERED_TOGGLE,
+            ShortcutManager.KeyHandleOutcome.CONSUMED_REPEAT -> return true
+            ShortcutManager.KeyHandleOutcome.NOT_HANDLED -> Unit
         }
 
         if (!event.isCtrlPressed && !event.isAltPressed && !event.isMetaPressed) {
@@ -320,7 +332,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             ) {
                 stopVoiceIfActive()
             }
-            val lang = binding?.probhatKeyboardView?.getLanguage() ?: currentSettings.defaultLanguage
+            val lang = binding?.probhatKeyboardView?.getLanguage() ?: activeLanguage
             if (lang == KeyboardLanguage.BENGALI) {
                 if (keyCode == KeyEvent.KEYCODE_DEL) {
                     inputHelper.backspace(currentInputConnection, KeyboardLanguage.BENGALI, currentSettings)
@@ -349,10 +361,15 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         ) {
             return true
         }
+        if (shortcutManager.handlePhysicalKeyUp(keyCode, event)) {
+            return true
+        }
         return super.onKeyUp(keyCode, event)
     }
 
     override fun onDestroy() {
+        shortcutManager.stopListening()
+        shortcutManager.resetTransientKeyState()
         cancelPendingSuggestionRefresh()
         runCatching { suggestionExecutor.shutdownNow() }
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
@@ -509,9 +526,28 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onLanguageChanged(language: KeyboardLanguage) {
         stopVoiceIfActive()
+        activeLanguage = language
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
         lastSuggestionFingerprint = null
+        scheduleRefreshSuggestions()
+    }
+
+    private fun toggleLanguageFromShortcut() {
+        stopVoiceIfActive()
+        val kbView = binding?.probhatKeyboardView
+        val currentLang = kbView?.getLanguage() ?: activeLanguage
+        val seq = currentSettings.availableLanguageOrder.sequence
+        val currentIdx = seq.indexOf(currentLang).coerceAtLeast(0)
+        val nextLang = seq[(currentIdx + 1) % seq.size]
+        activeLanguage = nextLang
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
+        lastSuggestionFingerprint = null
+        if (kbView != null) {
+            kbView.setLanguage(nextLang)
+            kbView.playShortcutHapticFeedback()
+        }
         scheduleRefreshSuggestions()
     }
 

@@ -4576,6 +4576,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
     }
 
+    fun playShortcutHapticFeedback() {
+        if (!settings.hapticFeedbackEnabled) return
+        val controller = feedbackController ?: KeyFeedbackController(context).also {
+            feedbackController = it
+        }
+        controller.playKeyVibration(this)
+    }
+
     private fun switchLanguage(direction: Int = 1) {
         cancelVoiceIfActive()
         val seq = settings.availableLanguageOrder.sequence
