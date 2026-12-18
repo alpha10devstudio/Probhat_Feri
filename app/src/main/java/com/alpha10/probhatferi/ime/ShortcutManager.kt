@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import java.util.IdentityHashMap
 
 /**
  * Manages Physical / External Keyboard language-switching shortcuts (Bluetooth, USB OTG, Wired USB)
@@ -87,11 +88,9 @@ class ShortcutManager private constructor(
         }
     }
 
-    private class InMemoryPreferenceStore(
-        private val map: MutableMap<String, Any?>
+    internal class InMemoryPreferenceStore(
+        private val map: MutableMap<String, Any?> = linkedMapOf()
     ) : PreferenceStore {
-        private val listeners = mutableListOf<() -> Unit>()
-
         override fun getString(key: String, default: String?): String? = map[key] as? String ?: default
 
         override fun getBoolean(key: String, default: Boolean): Boolean = map[key] as? Boolean ?: default
@@ -102,16 +101,39 @@ class ShortcutManager private constructor(
             updates.forEach { (k, v) ->
                 if (v == null) map.remove(k) else map[k] = v
             }
-            listeners.toList().forEach { it() }
+            val snapshot = synchronized(sharedListenersByMap) {
+                sharedListenersByMap[map]?.toList().orEmpty()
+            }
+            snapshot.forEach { it() }
         }
 
         override fun registerListener(listener: () -> Unit): Any {
-            listeners.add(listener)
+            synchronized(sharedListenersByMap) {
+                val list = sharedListenersByMap.getOrPut(map) { mutableListOf() }
+                list.add(listener)
+            }
             return listener
         }
 
         override fun unregisterListener(token: Any?) {
-            listeners.remove(token)
+            if (token == null) return
+            synchronized(sharedListenersByMap) {
+                val list = sharedListenersByMap[map] ?: return
+                val iter = list.iterator()
+                while (iter.hasNext()) {
+                    if (iter.next() === token) {
+                        iter.remove()
+                    }
+                }
+                if (list.isEmpty()) {
+                    sharedListenersByMap.remove(map)
+                }
+            }
+        }
+
+        companion object {
+            private val sharedListenersByMap =
+                IdentityHashMap<MutableMap<String, Any?>, MutableList<() -> Unit>>()
         }
     }
 
@@ -311,7 +333,7 @@ class ShortcutManager private constructor(
             if (customCombo != null) {
                 map[KEY_CUSTOM_SHORTCUT_COMBO] = customCombo.toStorageString()
             } else {
-                map.remove(KEY_CUSTOM_SHORTCUT_COMBO)
+                map[KEY_CUSTOM_SHORTCUT_COMBO] = null
             }
             map[KEY_CUSTOM_SHORTCUT_ENABLED] = customShortcutEnabled
         }
@@ -357,7 +379,7 @@ class ShortcutManager private constructor(
             map[KEY_SHORTCUT_ENABLED] = true
             map[KEY_SHORTCUT_PRESET] = ShortcutPreset.ALT_P.storageValue
             map[KEY_CUSTOM_SHORTCUT_ENABLED] = false
-            map.remove(KEY_CUSTOM_SHORTCUT_COMBO)
+            map[KEY_CUSTOM_SHORTCUT_COMBO] = null
         }
         currentPreferences = loadUserPreferences()
         resetTransientKeyState()
