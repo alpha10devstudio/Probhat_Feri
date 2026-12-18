@@ -802,15 +802,17 @@ class MainActivity : AppCompatActivity() {
             .setTitle(R.string.dialog_record_shortcut_title)
             .setView(container)
             .setPositiveButton(R.string.dialog_record_shortcut_btn_save) { _, _ ->
-                val chosen = pendingCombo ?: return@setOnClickListener
-                val result = shortcutManager.saveCustomShortcut(chosen)
-                if (result is ShortcutManager.ValidationResult.Valid) {
-                    bindPhysicalShortcutSettings()
-                    Toast.makeText(
-                        this,
-                        getString(R.string.msg_shortcut_saved, chosen.formatDisplayLabel()),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                val chosen = pendingCombo
+                if (chosen != null) {
+                    val result = shortcutManager.saveCustomShortcut(chosen)
+                    if (result is ShortcutManager.ValidationResult.Valid) {
+                        bindPhysicalShortcutSettings()
+                        Toast.makeText(
+                            this,
+                            getString(R.string.msg_shortcut_saved, chosen.formatDisplayLabel()),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
             .setNegativeButton(R.string.action_cancel, null)
