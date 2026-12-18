@@ -134,7 +134,9 @@ jobs:
                 gradle wrapper --gradle-version 8.7
               fi
               chmod +x gradlew
-              ./gradlew testDebugUnitTest --no-daemon --console=plain
+              ./gradlew testDebugUnitTest --no-daemon --console=plain \
+                -Dkotlin.compiler.execution.strategy=in-process \
+                -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
             )
             rc=$?
             echo "$rc" > "$LOG_DIR/04_unit_tests.rc"
@@ -149,7 +151,9 @@ jobs:
           mkdir -p "$LOG_DIR"
           {
             set +e
-            ./gradlew assembleDebug --no-daemon --console=plain
+            ./gradlew assembleDebug --no-daemon --console=plain \
+              -Dkotlin.compiler.execution.strategy=in-process \
+              -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
             rc=$?
             echo "$rc" > "$LOG_DIR/05_build_debug.rc"
             exit "$rc"
@@ -164,7 +168,9 @@ jobs:
           mkdir -p "$LOG_DIR"
           {
             set +e
-            ./gradlew assembleRelease --no-daemon --console=plain
+            ./gradlew assembleRelease --no-daemon --console=plain \
+              -Dkotlin.compiler.execution.strategy=in-process \
+              -Dorg.gradle.jvmargs="-Xmx3072m -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
             rc=$?
             echo "$rc" > "$LOG_DIR/06_build_release.rc"
             exit "$rc"
