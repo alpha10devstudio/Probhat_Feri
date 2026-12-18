@@ -73,12 +73,6 @@ object UnicodeComposer {
             val preKar = before[idxLast].toString()
             val prevHasanta = before[idxLast - 1].toString() == HASANTA
             if (preKar in PRE_KARS && prevHasanta) {
-                if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA + preKar)) {
-                    return ComposeResult(
-                        deleteBefore = 3,
-                        commitText = preKar + independentVowel
-                    )
-                }
                 return ComposeResult(
                     deleteBefore = 2,
                     commitText = preKar + independentVowel
@@ -86,20 +80,13 @@ object UnicodeComposer {
             }
         }
 
-        // 1. Double-hasanta র + ্ + ্ + য -> র + ZWJ + ্ + য ("র‍্য", র-য ফলা),
-        //    while single র + ্ + য remains standard Reph "র্য" (র + ্ + য, e.g. মর্যাদা).
-        if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA)) {
-            return when {
-                newInput == CONSONANT_YA -> ComposeResult(deleteBefore = 0, commitText = CONSONANT_YA)
-                newInput == HASANTA -> ComposeResult(deleteBefore = 0, commitText = "")
-                independentVowel != null -> ComposeResult(deleteBefore = 2, commitText = independentVowel)
-                else -> ComposeResult(deleteBefore = 2, commitText = HASANTA + newInput)
-            }
-        }
+        // 1. Double-hasanta (র + ্ + ্) immediately inserts র-য ফলা ("র‍্য" = র + ZWJ + ্ + য),
+        //    so subsequent characters (e.g. া, ম, ল, ক) attach cleanly without binding to hasanta.
+        //    Single র + ্ + য remains standard Reph ("র্য" = র + ্ + য, e.g. মর্যাদা).
         if (newInput == HASANTA && before.endsWith(CONSONANT_RA + HASANTA)) {
             return ComposeResult(
                 deleteBefore = 1,
-                commitText = ZWJ + HASANTA
+                commitText = ZWJ + HASANTA + CONSONANT_YA
             )
         }
 
@@ -131,16 +118,11 @@ object UnicodeComposer {
             val preKarPrecededByConsonant = endsWithConsonant(before, idxBeforeKar)
 
             if (newInput == HASANTA) {
-                if (before.endsWith(CONSONANT_RA + HASANTA + lastChar) &&
-                    !before.endsWith(CONSONANT_RA + ZWJ + HASANTA + lastChar)
-                ) {
+                if (before.endsWith(CONSONANT_RA + HASANTA + lastChar)) {
                     return ComposeResult(
                         deleteBefore = 2,
-                        commitText = ZWJ + HASANTA + lastChar
+                        commitText = ZWJ + HASANTA + CONSONANT_YA + lastChar
                     )
-                }
-                if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA + lastChar)) {
-                    return ComposeResult(deleteBefore = 0, commitText = "")
                 }
                 if (preKarPrecededByConsonant) {
                     return ComposeResult(
@@ -151,12 +133,6 @@ object UnicodeComposer {
             }
 
             if (startsWithConsonant(newInput) && (!preKarPrecededByConsonant || preKarPrecededByHasanta)) {
-                if (before.endsWith(CONSONANT_RA + ZWJ + HASANTA + lastChar) && newInput != CONSONANT_YA) {
-                    return ComposeResult(
-                        deleteBefore = 3,
-                        commitText = HASANTA + newInput + lastChar
-                    )
-                }
                 return ComposeResult(
                     deleteBefore = 1,
                     commitText = newInput + lastChar
