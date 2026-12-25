@@ -53,9 +53,15 @@ object EmojiCatalog {
 
     private val filteredCache = ConcurrentHashMap<String, List<EmojiEntry>>()
     private val variantLookup = ConcurrentHashMap<String, EmojiEntry>()
+    private val glyphSupportCache = ConcurrentHashMap<String, Boolean>(512)
+    private val categoryCounts = ConcurrentHashMap<String, Int>(CATEGORIES.size)
 
     fun isCategoryCached(categoryId: String): Boolean {
         return categoryId == "recent" || filteredCache.containsKey(categoryId)
+    }
+
+    fun categoryItemCount(categoryId: String): Int {
+        return filteredCache[categoryId]?.size ?: categoryCounts[categoryId] ?: 0
     }
 
     fun getCachedCategory(categoryId: String): List<EmojiEntry>? {
@@ -101,7 +107,9 @@ object EmojiCatalog {
                 val paint = glyphPaint.get() ?: Paint()
                 val parsed = if (rawArray != null) {
                     parseGroupArray(rawArray) { candidate ->
-                        PaintCompat.hasGlyph(paint, candidate)
+                        glyphSupportCache.getOrPut(candidate) {
+                            PaintCompat.hasGlyph(paint, candidate)
+                        }
                     }
                 } else {
                     emptyList()
@@ -111,9 +119,45 @@ object EmojiCatalog {
                     entry.variants.forEach { v -> variantLookup[v] = entry }
                 }
                 filteredCache[categoryId] = parsed
+                categoryCounts[categoryId] = parsed.size
                 parsed
             }
             mainHandler.post { onLoaded(loaded) }
+        }
+    }
+
+    /**
+     * Silently warms adjacent emoji categories off the main thread so tab swipes hit RAM cache.
+     * Does not trim or skip any emoji entries.
+     */
+    fun prewarmAdjacentCategories(context: Context, currentCategoryId: String) {
+        val currentIdx = CATEGORIES.indexOfFirst { it.id == currentCategoryId }
+        if (currentIdx < 0) return
+        val appContext = context.applicationContext
+        val neighbors = listOfNotNull(
+            CATEGORIES.getOrNull(currentIdx + 1)?.id,
+            CATEGORIES.getOrNull(currentIdx - 1)?.id
+        ).filter { it != "recent" && !filteredCache.containsKey(it) }
+        if (neighbors.isEmpty()) return
+
+        bgExecutor.execute {
+            val groups = ensureRawGroupsLoaded(appContext)
+            val paint = glyphPaint.get() ?: Paint()
+            for (catId in neighbors) {
+                if (filteredCache.containsKey(catId)) continue
+                val rawArray = groups[catId] ?: continue
+                val parsed = parseGroupArray(rawArray) { candidate ->
+                    glyphSupportCache.getOrPut(candidate) {
+                        PaintCompat.hasGlyph(paint, candidate)
+                    }
+                }
+                parsed.forEach { entry ->
+                    variantLookup[entry.base] = entry
+                    entry.variants.forEach { v -> variantLookup[v] = entry }
+                }
+                filteredCache[catId] = parsed
+                categoryCounts[catId] = parsed.size
+            }
         }
     }
 
@@ -127,6 +171,9 @@ object EmojiCatalog {
                 }
                 indexRawGroups(jsonText)
             }.getOrDefault(emptyMap())
+            loadedMap.forEach { (name, list) ->
+                categoryCounts.putIfAbsent(name, list.size)
+            }
             rawGroupsByName = loadedMap
             return loadedMap
         }

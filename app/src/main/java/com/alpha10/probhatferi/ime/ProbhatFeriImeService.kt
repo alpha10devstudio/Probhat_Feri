@@ -19,6 +19,7 @@ import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.core.content.ContextCompat
 import com.alpha10.probhatferi.R
+import com.alpha10.probhatferi.clipboard.ClipboardPayloadStore
 import com.alpha10.probhatferi.clipboard.ClipboardRepository
 import com.alpha10.probhatferi.data.ClipboardEntry
 import com.alpha10.probhatferi.data.EditingAction
@@ -42,6 +43,7 @@ import com.alpha10.probhatferi.typing.WordSuggestionEngine
 import com.alpha10.probhatferi.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collectLatest
@@ -85,6 +87,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     private var lastAutoCorrection: AutoCorrectionUndo? = null
     private var suppressedAutoCorrectWord: String? = null
     private var lastSuggestionFingerprint: SuggestionFingerprint? = null
+    private var activePasteJob: Job? = null
 
     private var clipboardManager: ClipboardManager? = null
     private val clipListener = ClipboardManager.OnPrimaryClipChangedListener {
@@ -371,6 +374,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         shortcutManager.stopListening()
         shortcutManager.resetTransientKeyState()
         cancelPendingSuggestionRefresh()
+        activePasteJob?.cancel()
+        activePasteJob = null
         runCatching { suggestionExecutor.shutdownNow() }
         clipboardManager?.removePrimaryClipChangedListener(clipListener)
         stopVoiceSession(clearStatus = false)
@@ -629,8 +634,9 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     override fun onEditingAction(action: EditingAction, selectMode: Boolean) {
         stopVoiceIfActive()
         val clipboardAllowed = !editorProfile.isPassword || currentSettings.clipboardInPasswordFieldsEnabled
-        val fallbackPaste = if (clipboardAllowed) latestClipboardItems.firstOrNull()?.text else null
-        inputHelper.performEditingAction(
+        val latestEntry = if (clipboardAllowed) latestClipboardItems.firstOrNull() else null
+        val fallbackPaste = if (latestEntry != null && !latestEntry.isExternalPayload) latestEntry.text else null
+        val handled = inputHelper.performEditingAction(
             ic = currentInputConnection,
             action = action,
             pasteFallbackText = fallbackPaste,
@@ -638,6 +644,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             profile = editorProfile,
             selectMode = selectMode
         )
+        if (!handled && action == EditingAction.PASTE && latestEntry != null && latestEntry.isExternalPayload) {
+            onPasteClipboardItem(latestEntry)
+            return
+        }
         if ((action == EditingAction.COPY || action == EditingAction.CUT) && !editorProfile.isPassword) {
             captureClipboardChange()
         }
@@ -646,13 +656,50 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     override fun onPasteClipboardItem(entry: ClipboardEntry) {
         stopVoiceIfActive()
-        if (editorProfile.isPassword) {
-            if (!currentSettings.clipboardInPasswordFieldsEnabled) return
-            inputHelper.commitText(currentInputConnection, entry.text)
-        } else {
-            inputHelper.commitPastedText(currentInputConnection, entry.text, currentSettings, editorProfile)
+        if (editorProfile.isPassword && !currentSettings.clipboardInPasswordFieldsEnabled) return
+
+        val ic = currentInputConnection ?: return
+        val profileSnapshot = editorProfile
+        val settingsSnapshot = currentSettings
+
+        // Fast inline path for normal short clips
+        if (!entry.isExternalPayload && entry.text.length <= ClipboardPayloadStore.PASTE_CHUNK_CHARS) {
+            if (profileSnapshot.isPassword) {
+                inputHelper.commitText(ic, entry.text)
+            } else {
+                inputHelper.commitPastedText(ic, entry.text, settingsSnapshot, profileSnapshot)
+            }
+            scheduleRefreshSuggestions()
+            return
         }
-        scheduleRefreshSuggestions()
+
+        // Data-Plane chunked streaming path for large code blocks (4k–5k+ lines)
+        activePasteJob?.cancel()
+        activePasteJob = serviceScope.launch {
+            val chunks = clipboardRepository.readPayloadChunks(entry)
+            if (chunks.isEmpty()) return@launch
+            val targetIc = currentInputConnection ?: return@launch
+            if (profileSnapshot.isPassword && !currentSettings.clipboardInPasswordFieldsEnabled) return@launch
+
+            var batchStarted = false
+            try {
+                batchStarted = runCatching { targetIc.beginBatchEdit() }.getOrDefault(false)
+                for (idx in chunks.indices) {
+                    inputHelper.commitPastedChunk(
+                        ic = targetIc,
+                        chunk = chunks[idx],
+                        isFirstChunk = idx == 0,
+                        settings = settingsSnapshot,
+                        profile = profileSnapshot
+                    )
+                }
+            } finally {
+                if (batchStarted) {
+                    runCatching { targetIc.endBatchEdit() }
+                }
+            }
+            scheduleRefreshSuggestions()
+        }
     }
 
     override fun onTogglePinClipboardItem(entry: ClipboardEntry) {
@@ -925,20 +972,24 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
         }
         if (isMarkedSensitive) return
+        if (clip.itemCount <= 0) return
 
-        val clipText = runCatching {
-            clip.takeIf { it.itemCount > 0 }
-                ?.getItemAt(0)
-                ?.coerceToText(this)
-                ?.toString()
-        }.getOrNull()
+        val item = runCatching { clip.getItemAt(0) }.getOrNull() ?: return
+        val maxLimit = currentSettings.clipboardHistoryLimit
+        val autoDeleteHours = currentSettings.clipboardAutoDeleteHours
+        val appContext = applicationContext
 
-        if (!clipText.isNullOrBlank()) {
-            serviceScope.launch(Dispatchers.IO) {
+        // Extract and persist potentially huge payloads strictly off the main thread
+        serviceScope.launch(Dispatchers.IO) {
+            val clipText = runCatching {
+                item.text?.toString()
+                    ?: item.coerceToText(appContext)?.toString()
+            }.getOrNull()
+            if (!clipText.isNullOrBlank()) {
                 clipboardRepository.addClip(
                     text = clipText,
-                    maxLimit = currentSettings.clipboardHistoryLimit,
-                    autoDeleteHours = currentSettings.clipboardAutoDeleteHours
+                    maxLimit = maxLimit,
+                    autoDeleteHours = autoDeleteHours
                 )
             }
         }

@@ -304,6 +304,27 @@ class InputConnectionHelper(
         return commitSmartText(ic, text, settings, profile, preserveIncomingContent = true)
     }
 
+    /**
+     * Commits one surrogate-safe chunk of a large Data-Plane paste.
+     * Smart-space boundary evaluation runs strictly on the first chunk only; subsequent
+     * chunks bypass surrounding-text Binder reads to keep 5,000+ line pastes lag-free.
+     */
+    fun commitPastedChunk(
+        ic: InputConnection?,
+        chunk: String,
+        isFirstChunk: Boolean,
+        settings: KeyboardSettings,
+        profile: EditorProfile
+    ): Boolean {
+        if (ic == null || chunk.isEmpty()) return false
+        if (isFirstChunk && !profile.isPassword) {
+            return commitPastedText(ic, chunk, settings, profile)
+        }
+        return runCatching {
+            ic.commitText(chunk, 1)
+        }.getOrDefault(false)
+    }
+
     fun commitSmartPunctuation(
         ic: InputConnection?,
         text: String,

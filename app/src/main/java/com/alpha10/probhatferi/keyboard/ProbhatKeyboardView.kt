@@ -39,9 +39,10 @@ import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.PopupWindow
-import android.widget.ScrollView
 import android.widget.TextView
+import androidx.recyclerview.widget.DiffUtil
 import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.alpha10.probhatferi.R
 import com.alpha10.probhatferi.data.BracketPairMode
@@ -153,6 +154,17 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     private var activeClipboardTab: ClipboardTab = ClipboardTab.RECENT
     private var pendingConfirmation: KeyboardConfirmState? = null
+    private val clipboardViewPool = RecyclerView.RecycledViewPool()
+    private val emojiViewPool = RecyclerView.RecycledViewPool()
+    private val symbolViewPool = RecyclerView.RecycledViewPool()
+    private var lastViewPoolSignature: Int = 0
+    private var clipboardAdapterRef: ClipboardAdapter? = null
+    private var clipboardRecyclerRef: RecyclerView? = null
+    private var clipboardEmptyViewRef: TextView? = null
+    private var clipboardClearBtnRef: TextView? = null
+    private var clipboardPinnedTabRef: TextView? = null
+    private var clipboardRecentTabRef: TextView? = null
+    private var clipboardPaletteRef: ResolvedThemePalette? = null
 
     private var suggestions: List<String> = emptyList()
     private var clipboardEntries: List<ClipboardEntry> = emptyList()
@@ -247,6 +259,10 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         dismissPopups()
         feedbackController?.release()
         feedbackController = null
+        clipboardViewPool.clear()
+        emojiViewPool.clear()
+        symbolViewPool.clear()
+        lastViewPoolSignature = 0
         super.onDetachedFromWindow()
     }
 
@@ -447,7 +463,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     fun setClipboardEntries(entries: List<ClipboardEntry>) {
         clipboardEntries = entries
         if (displayMode == DisplayPanelMode.CLIPBOARD) {
-            renderDisplayArea(resolveColors())
+            val adapter = clipboardAdapterRef
+            val recycler = clipboardRecyclerRef
+            val palette = clipboardPaletteRef
+            if (adapter != null && recycler != null && palette != null && pendingConfirmation == null) {
+                refreshClipboardPanelInPlace(adapter, recycler, palette)
+            } else {
+                renderDisplayArea(resolveColors())
+            }
         }
     }
 
@@ -1494,6 +1517,20 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         enterKeyContainer = null
         enterKeyIconView = null
         enterHoldFillDrawable = null
+        val poolSignature = computeViewPoolSignature(colors)
+        if (poolSignature != lastViewPoolSignature) {
+            clipboardViewPool.clear()
+            emojiViewPool.clear()
+            symbolViewPool.clear()
+            lastViewPoolSignature = poolSignature
+        }
+        clipboardAdapterRef = null
+        clipboardRecyclerRef = null
+        clipboardEmptyViewRef = null
+        clipboardClearBtnRef = null
+        clipboardPinnedTabRef = null
+        clipboardRecentTabRef = null
+        clipboardPaletteRef = null
         displayAreaContainer.removeAllViews()
 
         when (displayMode) {
@@ -2038,6 +2075,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
         val recyclerView = RecyclerView(context).apply {
             layoutManager = GridLayoutManager(context, columns)
+            setRecycledViewPool(symbolViewPool)
             setHasFixedSize(true)
             itemAnimator = null
             setItemViewCacheSize(24)
@@ -2071,6 +2109,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 recyclerView.visibility = View.VISIBLE
                 adapter.submitList(items)
             }
+            SymbolLayout.prewarmAdjacentCategories(context, category)
         }
 
         if (category == SymbolCategory.RECENT) {
@@ -2131,11 +2170,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             background = roundedDrawable(colors.keyBg, 7)
             isEnabled = canClearRecent
             setOnClickListener {
-                if (!canClearRecent) return@setOnClickListener
+                val liveRecentCount = clipboardEntries.count { !it.isPinned }
+                if (!settings.clipboardEnabled || isClipboardHiddenInPassword() || liveRecentCount <= 0) {
+                    return@setOnClickListener
+                }
                 performKeyFeedback(this)
                 pendingConfirmation = KeyboardConfirmState(
                     title = context.getString(R.string.clipboard_confirm_clear_title),
-                    message = context.getString(R.string.clipboard_confirm_clear_msg, recentEntries.size),
+                    message = context.getString(R.string.clipboard_confirm_clear_msg, liveRecentCount),
                     positiveLabel = context.getString(R.string.clipboard_clear_label)
                 ) {
                     listener?.onClearUnpinnedClipboard()
@@ -2212,15 +2254,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             bottomMargin = spacingPx
         })
 
-        val scroll = ScrollView(context).apply { isVerticalScrollBarEnabled = true }
-        val list = LinearLayout(context).apply { orientation = VERTICAL }
-
-        val visibleEntries = if (activeClipboardTab == ClipboardTab.PINNED) {
-            pinnedEntries
-        } else {
-            recentEntries
-        }
-
+        val listHost = FrameLayout(context)
         val itemActionIconPx = if (dim.isLandscape) {
             (dim.clipboardPinBtnSizePx * 0.53f).toInt().coerceAtLeast(dp(12))
         } else {
@@ -2228,92 +2262,67 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         }
         val itemGapPx = if (dim.isLandscape) dim.panelPadSmallPx else dp(4)
 
-        when {
-            !settings.clipboardEnabled -> {
-                list.addView(buildEmptyMessage(context.getString(R.string.clipboard_disabled_msg), colors))
-            }
-            blockedByPassword -> {
-                list.addView(buildEmptyMessage(context.getString(R.string.clipboard_sensitive_hidden), colors))
-            }
-            visibleEntries.isEmpty() -> {
-                val emptyRes = if (activeClipboardTab == ClipboardTab.PINNED) {
-                    R.string.clipboard_pinned_empty
-                } else {
-                    R.string.clipboard_recent_empty
+        val clipAdapter = ClipboardAdapter(
+            colors = colors,
+            padVerticalPx = dim.clipboardItemPadVerticalPx,
+            cornerRadiusDp = dim.cornerRadiusDp,
+            itemTextSizeSp = dim.clipboardItemTextSizeSp,
+            metaTextSizeSp = if (dim.isLandscape) dim.scaleUiFont(9.5f, minSp = 8f) else 9.5f,
+            actionBtnSizePx = dim.clipboardPinBtnSizePx,
+            actionIconPx = itemActionIconPx,
+            itemGapPx = itemGapPx,
+            onPaste = { entry ->
+                listener?.onPasteClipboardItem(entry)
+            },
+            onTogglePin = { entry ->
+                listener?.onTogglePinClipboardItem(entry)
+            },
+            onRequestDelete = { entry ->
+                pendingConfirmation = KeyboardConfirmState(
+                    title = context.getString(R.string.clipboard_confirm_delete_title),
+                    message = context.getString(R.string.clipboard_confirm_delete_msg, entry.deleteSnippet),
+                    positiveLabel = context.getString(R.string.action_delete)
+                ) {
+                    listener?.onDeleteClipboardItem(entry)
                 }
-                list.addView(buildEmptyMessage(context.getString(emptyRes), colors))
+                renderDisplayArea(resolveColors())
             }
-            else -> {
-                visibleEntries.forEachIndexed { idx, entry ->
-                    val card = LinearLayout(context).apply {
-                        orientation = HORIZONTAL
-                        gravity = Gravity.CENTER_VERTICAL
-                        setPadding(dp(10), dim.clipboardItemPadVerticalPx, dp(6), dim.clipboardItemPadVerticalPx)
-                        background = roundedDrawable(colors.keyBg, dim.cornerRadiusDp)
-                        setOnClickListener {
-                            performKeyFeedback(this)
-                            listener?.onPasteClipboardItem(entry)
-                        }
-                    }
-                    val tv = TextView(context).apply {
-                        text = entry.text
-                        setTextColor(colors.text)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, dim.clipboardItemTextSizeSp)
-                        maxLines = 2
-                        ellipsize = TextUtils.TruncateAt.END
-                    }
-                    card.addView(tv, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+        )
 
-                    val pinBtn = FrameLayout(context).apply {
-                        setPadding(dp(6), dp(4), dp(6), dp(4))
-                        setOnClickListener {
-                            performKeyFeedback(this)
-                            listener?.onTogglePinClipboardItem(entry)
-                        }
-                    }
-                    pinBtn.addView(ImageView(context).apply {
-                        setImageResource(if (entry.isPinned) R.drawable.ic_pinned else R.drawable.ic_pin)
-                        setColorFilter(if (entry.isPinned) colors.accent else colors.muted)
-                        contentDescription = if (entry.isPinned) "Unpin" else "Pin"
-                    }, FrameLayout.LayoutParams(itemActionIconPx, itemActionIconPx, Gravity.CENTER))
-                    card.addView(pinBtn, LayoutParams(dim.clipboardPinBtnSizePx, dim.clipboardPinBtnSizePx))
-
-                    // Pinned items are protected from deletion until explicitly unpinned.
-                    if (!entry.isPinned) {
-                        val delBtn = FrameLayout(context).apply {
-                            setPadding(dp(6), dp(4), dp(6), dp(4))
-                            setOnClickListener {
-                                performKeyFeedback(this)
-                                val snippet = entry.text.trim().replace("\n", " ").let {
-                                    if (it.length > 48) it.take(48) + "…" else it
-                                }
-                                pendingConfirmation = KeyboardConfirmState(
-                                    title = context.getString(R.string.clipboard_confirm_delete_title),
-                                    message = context.getString(R.string.clipboard_confirm_delete_msg, snippet),
-                                    positiveLabel = context.getString(R.string.action_delete)
-                                ) {
-                                    listener?.onDeleteClipboardItem(entry)
-                                }
-                                renderDisplayArea(resolveColors())
-                            }
-                        }
-                        delBtn.addView(ImageView(context).apply {
-                            setImageResource(R.drawable.ic_delete)
-                            setColorFilter(colors.muted)
-                            contentDescription = "Delete"
-                        }, FrameLayout.LayoutParams(itemActionIconPx, itemActionIconPx, Gravity.CENTER))
-                        card.addView(delBtn, LayoutParams(dim.clipboardPinBtnSizePx, dim.clipboardPinBtnSizePx))
-                    }
-
-                    list.addView(card, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply {
-                        if (idx < visibleEntries.lastIndex) bottomMargin = itemGapPx
-                    })
-                }
-            }
+        val recyclerView = RecyclerView(context).apply {
+            layoutManager = LinearLayoutManager(context)
+            setRecycledViewPool(clipboardViewPool)
+            itemAnimator = null
+            setItemViewCacheSize(12)
+            overScrollMode = View.OVER_SCROLL_NEVER
+            adapter = clipAdapter
         }
 
-        scroll.addView(list)
-        root.addView(scroll, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
+        val emptyView = buildEmptyMessage("", colors).apply {
+            visibility = View.GONE
+        }
+        listHost.addView(
+            recyclerView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        listHost.addView(
+            emptyView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER)
+        )
+
+        clipboardAdapterRef = clipAdapter
+        clipboardRecyclerRef = recyclerView
+        clipboardEmptyViewRef = emptyView
+        clipboardClearBtnRef = clearBtn
+        clipboardPaletteRef = colors
+
+        // Capture tab views from header for zero-rebuild in-place label updates
+        clipboardPinnedTabRef = header.getChildAt(2) as? TextView
+        clipboardRecentTabRef = header.getChildAt(3) as? TextView
+
+        refreshClipboardPanelInPlace(clipAdapter, recyclerView, colors)
+
+        root.addView(listHost, LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f).apply {
             bottomMargin = spacingPx
         })
         val bottomBar = LinearLayout(context).apply {
@@ -2345,6 +2354,66 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
         root.addView(bottomBar, LayoutParams(LayoutParams.MATCH_PARENT, dim.bottomUtilityBarHeightPx))
         displayAreaContainer.addView(root, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+    }
+
+    private fun refreshClipboardPanelInPlace(
+        adapter: ClipboardAdapter,
+        recyclerView: RecyclerView,
+        colors: ResolvedThemePalette
+    ) {
+        val blockedByPassword = isClipboardHiddenInPassword()
+        val pinnedEntries = clipboardEntries.filter { it.isPinned }
+        val recentEntries = clipboardEntries.filter { !it.isPinned }
+        val visibleEntries = if (activeClipboardTab == ClipboardTab.PINNED) pinnedEntries else recentEntries
+        val canClearRecent = settings.clipboardEnabled && !blockedByPassword && recentEntries.isNotEmpty()
+
+        clipboardClearBtnRef?.let { btn ->
+            btn.isEnabled = canClearRecent
+            btn.alpha = if (canClearRecent) 1f else 0.5f
+            btn.setTextColor(if (canClearRecent) Color.parseColor("#EF4444") else colors.muted)
+        }
+        clipboardPinnedTabRef?.text = if (pinnedEntries.isNotEmpty()) {
+            "${context.getString(R.string.clipboard_tab_pinned)} (${pinnedEntries.size})"
+        } else {
+            context.getString(R.string.clipboard_tab_pinned)
+        }
+        clipboardRecentTabRef?.text = if (recentEntries.isNotEmpty()) {
+            "${context.getString(R.string.clipboard_tab_recent)} (${recentEntries.size})"
+        } else {
+            context.getString(R.string.clipboard_tab_recent)
+        }
+
+        val emptyView = clipboardEmptyViewRef
+        when {
+            !settings.clipboardEnabled -> {
+                recyclerView.visibility = View.GONE
+                emptyView?.text = context.getString(R.string.clipboard_disabled_msg)
+                emptyView?.visibility = View.VISIBLE
+                adapter.submitList(emptyList())
+            }
+            blockedByPassword -> {
+                recyclerView.visibility = View.GONE
+                emptyView?.text = context.getString(R.string.clipboard_sensitive_hidden)
+                emptyView?.visibility = View.VISIBLE
+                adapter.submitList(emptyList())
+            }
+            visibleEntries.isEmpty() -> {
+                recyclerView.visibility = View.GONE
+                val emptyRes = if (activeClipboardTab == ClipboardTab.PINNED) {
+                    R.string.clipboard_pinned_empty
+                } else {
+                    R.string.clipboard_recent_empty
+                }
+                emptyView?.text = context.getString(emptyRes)
+                emptyView?.visibility = View.VISIBLE
+                adapter.submitList(emptyList())
+            }
+            else -> {
+                emptyView?.visibility = View.GONE
+                recyclerView.visibility = View.VISIBLE
+                adapter.submitList(visibleEntries)
+            }
+        }
     }
 
     private fun renderClipboardConfirmOverlay(
@@ -2552,6 +2621,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
         val recyclerView = RecyclerView(context).apply {
             layoutManager = GridLayoutManager(context, 8)
+            setRecycledViewPool(emojiViewPool)
             setHasFixedSize(true)
             itemAnimator = null
             setItemViewCacheSize(24)
@@ -2585,6 +2655,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 recyclerView.visibility = View.VISIBLE
                 emojiAdapter.submitList(items)
             }
+            EmojiCatalog.prewarmAdjacentCategories(context, currentCategory.id)
         }
 
         if (currentCategory.id == "recent") {
@@ -2946,8 +3017,27 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
 
         fun submitList(newItems: List<EmojiCatalog.EmojiEntry>) {
+            val oldItems = items
+            if (oldItems === newItems) return
+            if (oldItems.isEmpty() || newItems.isEmpty()) {
+                items = newItems
+                notifyDataSetChanged()
+                return
+            }
+            val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize(): Int = oldItems.size
+                override fun getNewListSize(): Int = newItems.size
+                override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                    val o = oldItems[oldItemPosition]
+                    val n = newItems[newItemPosition]
+                    return o.base == n.base && o.displayOverride == n.displayOverride
+                }
+                override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                    return oldItems[oldItemPosition] == newItems[newItemPosition]
+                }
+            })
             items = newItems
-            notifyDataSetChanged()
+            diff.dispatchUpdatesTo(this)
         }
 
         override fun getItemCount(): Int = items.size
@@ -3110,8 +3200,26 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         private val asciiTypeface = fontManager.resolveTypeface("@", KeyFontRole.ASCII_SYMBOL, settings.keyFontWeight.weight)
 
         fun submitList(newItems: List<ExtraSymbolItem>) {
+            val oldItems = items
+            if (oldItems === newItems) return
+            if (oldItems.isEmpty() || newItems.isEmpty()) {
+                items = newItems
+                notifyDataSetChanged()
+                return
+            }
+            val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize(): Int = oldItems.size
+                override fun getNewListSize(): Int = newItems.size
+                override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                    return oldItems[oldItemPosition].output == newItems[newItemPosition].output &&
+                        oldItems[oldItemPosition].label == newItems[newItemPosition].label
+                }
+                override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                    return oldItems[oldItemPosition] == newItems[newItemPosition]
+                }
+            })
             items = newItems
-            notifyDataSetChanged()
+            diff.dispatchUpdatesTo(this)
         }
 
         override fun getItemCount(): Int = items.size
@@ -3194,6 +3302,175 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 }
             }
         }
+    }
+
+    private inner class ClipboardAdapter(
+        private val colors: ResolvedThemePalette,
+        private val padVerticalPx: Int,
+        private val cornerRadiusDp: Int,
+        private val itemTextSizeSp: Float,
+        private val metaTextSizeSp: Float,
+        private val actionBtnSizePx: Int,
+        private val actionIconPx: Int,
+        private val itemGapPx: Int,
+        private val onPaste: (ClipboardEntry) -> Unit,
+        private val onTogglePin: (ClipboardEntry) -> Unit,
+        private val onRequestDelete: (ClipboardEntry) -> Unit
+    ) : RecyclerView.Adapter<ClipboardAdapter.VH>() {
+
+        private var items: List<ClipboardEntry> = emptyList()
+
+        fun submitList(newItems: List<ClipboardEntry>) {
+            val oldItems = items
+            if (oldItems === newItems) return
+            if (oldItems.isEmpty() || newItems.isEmpty()) {
+                items = newItems
+                notifyDataSetChanged()
+                return
+            }
+            val diff = DiffUtil.calculateDiff(object : DiffUtil.Callback() {
+                override fun getOldListSize(): Int = oldItems.size
+                override fun getNewListSize(): Int = newItems.size
+                override fun areItemsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                    return oldItems[oldItemPosition].id == newItems[newItemPosition].id
+                }
+                override fun areContentsTheSame(oldItemPosition: Int, newItemPosition: Int): Boolean {
+                    val o = oldItems[oldItemPosition]
+                    val n = newItems[newItemPosition]
+                    return o.isPinned == n.isPinned &&
+                        o.displayPreview == n.displayPreview &&
+                        o.metadataBadge == n.metadataBadge &&
+                        o.timestampMs == n.timestampMs
+                }
+            })
+            items = newItems
+            diff.dispatchUpdatesTo(this)
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val card = LinearLayout(parent.context).apply {
+                orientation = HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(10), padVerticalPx, dp(6), padVerticalPx)
+                background = roundedDrawable(colors.keyBg, cornerRadiusDp)
+                layoutParams = RecyclerView.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    bottomMargin = itemGapPx
+                }
+            }
+
+            val textCol = LinearLayout(parent.context).apply {
+                orientation = VERTICAL
+            }
+            val previewTv = TextView(parent.context).apply {
+                setTextColor(colors.text)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, itemTextSizeSp)
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+            }
+            val metaTv = TextView(parent.context).apply {
+                setTextColor(colors.muted)
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, metaTextSizeSp)
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+                setPadding(0, dp(2), 0, 0)
+                visibility = View.GONE
+            }
+            textCol.addView(previewTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            textCol.addView(metaTv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT))
+            card.addView(textCol, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
+
+            val pinIcon = ImageView(parent.context)
+            val pinBtn = FrameLayout(parent.context).apply {
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                addView(pinIcon, FrameLayout.LayoutParams(actionIconPx, actionIconPx, Gravity.CENTER))
+            }
+            card.addView(pinBtn, LayoutParams(actionBtnSizePx, actionBtnSizePx))
+
+            val delIcon = ImageView(parent.context).apply {
+                setImageResource(R.drawable.ic_delete)
+                setColorFilter(colors.muted)
+                contentDescription = "Delete"
+            }
+            val delBtn = FrameLayout(parent.context).apply {
+                setPadding(dp(6), dp(4), dp(6), dp(4))
+                addView(delIcon, FrameLayout.LayoutParams(actionIconPx, actionIconPx, Gravity.CENTER))
+            }
+            card.addView(delBtn, LayoutParams(actionBtnSizePx, actionBtnSizePx))
+
+            return VH(card, previewTv, metaTv, pinBtn, pinIcon, delBtn)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            holder.bind(items[position])
+        }
+
+        inner class VH(
+            private val card: LinearLayout,
+            private val previewTv: TextView,
+            private val metaTv: TextView,
+            private val pinBtn: FrameLayout,
+            private val pinIcon: ImageView,
+            private val delBtn: FrameLayout
+        ) : RecyclerView.ViewHolder(card) {
+
+            private var boundEntry: ClipboardEntry? = null
+
+            init {
+                card.setOnClickListener {
+                    val entry = boundEntry ?: return@setOnClickListener
+                    performKeyFeedback(card)
+                    onPaste(entry)
+                }
+                pinBtn.setOnClickListener {
+                    val entry = boundEntry ?: return@setOnClickListener
+                    performKeyFeedback(pinBtn)
+                    onTogglePin(entry)
+                }
+                delBtn.setOnClickListener {
+                    val entry = boundEntry ?: return@setOnClickListener
+                    if (entry.isPinned) return@setOnClickListener
+                    performKeyFeedback(delBtn)
+                    onRequestDelete(entry)
+                }
+            }
+
+            fun bind(entry: ClipboardEntry) {
+                boundEntry = entry
+                // Strictly bounded 2-line Control-Plane preview (never full large payload)
+                previewTv.text = entry.displayPreview
+                val badge = entry.metadataBadge
+                if (badge != null) {
+                    metaTv.text = badge
+                    metaTv.visibility = View.VISIBLE
+                } else {
+                    metaTv.visibility = View.GONE
+                }
+                pinIcon.setImageResource(if (entry.isPinned) R.drawable.ic_pinned else R.drawable.ic_pin)
+                pinIcon.setColorFilter(if (entry.isPinned) colors.accent else colors.muted)
+                pinIcon.contentDescription = if (entry.isPinned) "Unpin" else "Pin"
+                // Pinned items are protected from deletion until explicitly unpinned.
+                delBtn.visibility = if (entry.isPinned) View.GONE else View.VISIBLE
+            }
+        }
+    }
+
+    private fun computeViewPoolSignature(colors: ResolvedThemePalette): Int {
+        var h = colors.hashCode()
+        val dim = resolvedDimensions
+        h = 31 * h + dim.isLandscape.hashCode()
+        h = 31 * h + dim.cornerRadiusDp
+        h = 31 * h + dim.emojiCellHeightPx
+        h = 31 * h + dim.categorySymbolCellHeightPx
+        h = 31 * h + dim.clipboardItemPadVerticalPx
+        h = 31 * h + dim.clipboardPinBtnSizePx
+        h = 31 * h + settings.keyFontWeight.weight
+        h = 31 * h + settings.symbolSizeSp
+        return h
     }
 
     private fun renderEditingPanel(colors: ResolvedThemePalette) {

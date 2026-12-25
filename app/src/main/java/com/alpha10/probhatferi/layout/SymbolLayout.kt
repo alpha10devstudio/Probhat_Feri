@@ -178,9 +178,14 @@ object SymbolLayout {
     @Volatile
     private var rootCategoriesMap: Map<String, List<String>>? = null
     private val categoryCache = ConcurrentHashMap<SymbolCategory, List<ExtraSymbolItem>>()
+    private val categoryCounts = ConcurrentHashMap<String, Int>(CATEGORY_ORDER.size)
 
     fun isCategoryCached(category: SymbolCategory): Boolean {
         return category == SymbolCategory.RECENT || categoryCache.containsKey(category)
+    }
+
+    fun categoryItemCount(category: SymbolCategory): Int {
+        return categoryCache[category]?.size ?: categoryCounts[category.jsonKey] ?: 0
     }
 
     fun getCachedCategory(category: SymbolCategory): List<ExtraSymbolItem>? {
@@ -213,6 +218,31 @@ object SymbolLayout {
         }
     }
 
+    /**
+     * Silently warms adjacent symbol categories off the main thread so tab swipes are instant.
+     * Preserves 100% of symbol categories and entries.
+     */
+    fun prewarmAdjacentCategories(context: Context, currentCategory: SymbolCategory) {
+        val currentIdx = CATEGORY_ORDER.indexOf(currentCategory)
+        if (currentIdx < 0) return
+        val appContext = context.applicationContext
+        val neighbors = listOfNotNull(
+            CATEGORY_ORDER.getOrNull(currentIdx + 1),
+            CATEGORY_ORDER.getOrNull(currentIdx - 1)
+        ).filter { it != SymbolCategory.RECENT && !categoryCache.containsKey(it) }
+        if (neighbors.isEmpty()) return
+
+        bgExecutor.execute {
+            val root = ensureRootJsonLoaded(appContext)
+            for (cat in neighbors) {
+                if (categoryCache.containsKey(cat)) continue
+                val items = extractCategory(root, cat.jsonKey)
+                categoryCache[cat] = items
+                categoryCounts[cat.jsonKey] = items.size
+            }
+        }
+    }
+
     private fun ensureRootJsonLoaded(context: Context): Map<String, List<String>>? {
         rootCategoriesMap?.let { return it }
         synchronized(jsonLock) {
@@ -223,6 +253,9 @@ object SymbolLayout {
                 }
                 parseAllCategoriesFromJson(text)
             }.getOrNull()
+            map?.forEach { (key, list) ->
+                categoryCounts.putIfAbsent(key, list.size)
+            }
             rootCategoriesMap = map
             return map
         }
