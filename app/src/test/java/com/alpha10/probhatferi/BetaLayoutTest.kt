@@ -42,77 +42,82 @@ class BetaLayoutTest {
     }
 
     @Test
-    fun betaAssetLoadsAll26NormalAnd26ShiftKeysWithShiftZDanda() {
+    fun nobopollobAssetLoadsAll26NormalAnd26ShiftKeysExactly() {
         val def = BetaLayout.parseAndValidate(readBetaAssetJson())
         assertNotNull(def)
         requireNotNull(def)
         assertFalse(def.isFallback)
         assertEquals(BanglaLayoutId.BETA_DRAFT_6, def.id)
-        assertEquals("ProbhatFeri draft 6", def.displayName)
+        assertEquals("নবপল্লব", def.displayName)
         assertEquals(26, def.keys.size)
 
         val expectedPairs = mapOf(
-            "KeyQ" to ("ট" to "ঠ"),
-            "KeyW" to ("প" to "ফ"),
-            "KeyE" to ("ল" to "\u09DC"),
-            "KeyR" to ("দ" to "ধ"),
-            "KeyT" to ("\u09DF" to "\u09DD"),
-            "KeyY" to ("ড" to "ঢ"),
-            "KeyU" to ("হ" to "ৎ"),
-            "KeyI" to ("ে" to "ৈ"),
-            "KeyO" to ("ু" to "ৌ"),
-            "KeyP" to ("ো" to "ঃ"),
-            "KeyA" to ("ব" to "ভ"),
-            "KeyS" to ("ন" to "ষ"),
-            "KeyD" to ("র" to "ণ"),
-            "KeyF" to ("ক" to "খ"),
-            "KeyG" to ("ত" to "থ"),
-            "KeyH" to ("ম" to "ৃ"),
-            "KeyJ" to ("্" to "ং"),
-            "KeyK" to ("া" to "অ"),
-            "KeyL" to ("ি" to "ূ"),
-            "KeyZ" to ("শ" to "\u0964"),
-            "KeyX" to ("গ" to "ঘ"),
-            "KeyC" to ("য" to "ঞ"),
-            "KeyV" to ("স" to "ঙ"),
-            "KeyB" to ("চ" to "ছ"),
-            "KeyN" to ("ী" to "ঁ"),
-            "KeyM" to ("জ" to "ঝ")
+            "KeyQ" to ("ড" to "ঢ"),
+            "KeyW" to ("চ" to "ছ"),
+            "KeyE" to ("ত" to "থ"),
+            "KeyR" to ("স" to "হ"),
+            "KeyT" to ("দ" to "ধ"),
+            "KeyY" to ("গ" to "ঘ"),
+            "KeyU" to ("ব" to "ভ"),
+            "KeyI" to ("\u09DF" to "য"),
+            "KeyO" to ("ট" to "ঠ"),
+            "KeyP" to ("ঙ" to "ঞ"),
+            "KeyA" to ("শ" to "ষ"),
+            "KeyS" to ("ক" to "খ"),
+            "KeyD" to ("ন" to "ণ"),
+            "KeyF" to ("র" to "ল"),
+            "KeyG" to ("ম" to "\u0964"),
+            "KeyH" to ("\u09CD" to "\u09C3"),
+            "KeyJ" to ("\u09BE" to "অ"),
+            "KeyK" to ("\u09BF" to "\u09C0"),
+            "KeyL" to ("\u09C7" to "\u09C8"),
+            "KeyZ" to ("\u0981" to "\u0983"),
+            "KeyX" to ("\u09DC" to "\u09DD"),
+            "KeyC" to ("প" to "ফ"),
+            "KeyV" to ("জ" to "ঝ"),
+            "KeyB" to ("\u0982" to "\u09CE"),
+            "KeyN" to ("\u09CB" to "\u09CC"),
+            "KeyM" to ("\u09C1" to "\u09C2")
         )
 
+        val allChars = mutableSetOf<String>()
         expectedPairs.forEach { (code, pair) ->
             val mapping = def.keys[code]
             assertNotNull("Missing mapping for $code", mapping)
             assertEquals("Normal mismatch for $code", pair.first, mapping?.base)
             assertEquals("Shift mismatch for $code", pair.second, mapping?.shift)
-            assertTrue("No long-press collision expected on $code", mapping!!.longPress.isEmpty())
+            assertFalse("Dotted circle must not leak into normal output for $code", mapping!!.base.contains('\u25CC'))
+            assertFalse("Dotted circle must not leak into shift output for $code", mapping.shift.contains('\u25CC'))
+            assertTrue("Duplicate normal char on $code: ${mapping.base}", allChars.add(mapping.base))
+            assertTrue("Duplicate shift char on $code: ${mapping.shift}", allChars.add(mapping.shift))
+            assertTrue("No long-press collision expected on $code", mapping.longPress.isEmpty())
         }
+        assertEquals(52, allChars.size)
     }
 
     @Test
-    fun precomposedNuktaCodePointsArePreservedVerbatim() {
+    fun precomposedNuktaAndDandaCodePointsArePreservedVerbatim() {
         val def = BetaLayout.parseAndValidate(readBetaAssetJson())!!
 
-        val tNormal = def.keys.getValue("KeyT").base
-        assertEquals(1, tNormal.length)
-        assertEquals(0x09DF, tNormal[0].code)
+        val iNormal = def.keys.getValue("KeyI").base
+        assertEquals(1, iNormal.length)
+        assertEquals(0x09DF, iNormal[0].code)
 
-        val eShift = def.keys.getValue("KeyE").shift
-        assertEquals(1, eShift.length)
-        assertEquals(0x09DC, eShift[0].code)
+        val xNormal = def.keys.getValue("KeyX").base
+        assertEquals(1, xNormal.length)
+        assertEquals(0x09DC, xNormal[0].code)
 
-        val tShift = def.keys.getValue("KeyT").shift
-        assertEquals(1, tShift.length)
-        assertEquals(0x09DD, tShift[0].code)
+        val xShift = def.keys.getValue("KeyX").shift
+        assertEquals(1, xShift.length)
+        assertEquals(0x09DD, xShift[0].code)
 
-        val zShift = def.keys.getValue("KeyZ").shift
-        assertEquals(1, zShift.length)
-        assertEquals(0x0964, zShift[0].code)
+        val gShift = def.keys.getValue("KeyG").shift
+        assertEquals(1, gShift.length)
+        assertEquals(0x0964, gShift[0].code)
     }
 
     @Test
     fun unicodeComposerSupportsPrecomposedNuktaPreKarAndBackspace() {
-        // Pre-kar (ি) reorders cleanly after precomposed ড় (U+09DC), ঢ় (U+09DD), য় (U+09DF)
         val ri = UnicodeComposer.composeBengaliInput("\u09BF", "\u09DC")
         assertEquals(1, ri.deleteBefore)
         assertEquals("\u09DC\u09BF", ri.commitText)
@@ -125,12 +130,10 @@ class BetaLayoutTest {
         assertEquals(1, yi.deleteBefore)
         assertEquals("\u09DF\u09BF", yi.commitText)
 
-        // Single precomposed nukta deletes in 1 step
         assertEquals(1, UnicodeComposer.backspaceDeleteLength("\u09DC", KeyboardLanguage.BENGALI))
         assertEquals(1, UnicodeComposer.backspaceDeleteLength("\u09DD", KeyboardLanguage.BENGALI))
         assertEquals(1, UnicodeComposer.backspaceDeleteLength("\u09DF", KeyboardLanguage.BENGALI))
 
-        // Direct typing of precomposed য় + া does not decompose
         val ya = UnicodeComposer.composeBengaliInput("\u09DF", "\u09BE")
         assertEquals(0, ya.deleteBefore)
         assertEquals("\u09BE", ya.commitText)
@@ -138,14 +141,12 @@ class BetaLayoutTest {
 
     @Test
     fun betaOnlySuggestionNormalizationConvertsDecomposedNuktasToPrecomposed() {
-        // Decomposed sequences from dictionary -> Precomposed under BETA_DRAFT_6
         assertEquals("\u09DC", BetaLayoutAdapter.toPrecomposedNukta("\u09A1\u09BC"))
         assertEquals("\u09DD", BetaLayoutAdapter.toPrecomposedNukta("\u09A2\u09BC"))
         assertEquals("\u09DF", BetaLayoutAdapter.toPrecomposedNukta("\u09AF\u09BC"))
         assertEquals("বা\u09DCি", BetaLayoutAdapter.toPrecomposedNukta("বা\u09A1\u09BCি"))
         assertEquals("আ\u09DFনা", BetaLayoutAdapter.toPrecomposedNukta("আ\u09AF\u09BCনা"))
 
-        // LayoutManager applies normalization ONLY for BETA_DRAFT_6
         assertEquals(
             "বা\u09DCি",
             LayoutManager.normalizeSuggestionOutput(BanglaLayoutId.BETA_DRAFT_6, "বা\u09A1\u09BCি")
@@ -162,24 +163,26 @@ class BetaLayoutTest {
         assertNull(BetaLayout.parseAndValidate("{broken json"))
         assertNull(BetaLayout.parseAndValidate("""{"name":"Missing Shift","normal":{"a":"ব"}}"""))
 
-        // When no cached Beta definition exists and no Android Context is given, falls back cleanly
         val fallback = LayoutManager.getLayout(BanglaLayoutId.BETA_DRAFT_6, context = null)
         assertTrue(fallback.isFallback)
         assertEquals(OriginalLayout.definition.keys, fallback.keys)
-        assertTrue(LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyG", true) == "।")
+        assertEquals("।", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyG", true))
     }
 
     @Test
-    fun layoutManagerResolvesBetaKeysWithoutAffectingOriginalLayout() {
+    fun layoutManagerResolvesNobopollobWithoutAffectingOriginalLayout() {
         val betaDef = BetaLayout.parseAndValidate(readBetaAssetJson())!!
         BetaLayout.setCachedForTest(betaDef)
 
-        // Beta mappings
-        assertEquals("ক", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyF", false))
-        assertEquals("খ", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyF", true))
-        assertEquals("শ", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyZ", false))
-        assertEquals("\u0964", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyZ", true))
-        assertEquals("\u09DF", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyT", false))
+        // নবপল্লব mappings
+        assertEquals("ড", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyQ", false))
+        assertEquals("ঢ", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyQ", true))
+        assertEquals("\u09DF", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyI", false))
+        assertEquals("য", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyI", true))
+        assertEquals("ম", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyG", false))
+        assertEquals("\u0964", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyG", true))
+        assertEquals("\u09DC", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyX", false))
+        assertEquals("\u09DD", LayoutManager.resolveKeyByCode(BanglaLayoutId.BETA_DRAFT_6, "KeyX", true))
 
         // Original remains 100% untouched
         assertEquals(
@@ -195,13 +198,15 @@ class BetaLayoutTest {
             LayoutManager.resolveKeyByCode(BanglaLayoutId.ORIGINAL, "KeyG", true)
         )
 
-        // Preview rows reflect Draft 6
+        // Preview rows reflect নবপল্লব
         val previewRows = BetaLayoutAdapter.buildPreviewRows(betaDef)
         assertEquals(2, previewRows.size)
         assertEquals(10, previewRows[0].size)
         assertEquals(9, previewRows[1].size)
-        assertEquals("ট" to "ঠ", previewRows[0][0])
-        assertEquals("\u09DF" to "\u09DD", previewRows[0][4])
-        assertEquals("ব" to "ভ", previewRows[1][0])
+        assertEquals("ড" to "ঢ", previewRows[0][0])
+        assertEquals("\u09DF" to "য", previewRows[0][7])
+        assertEquals("শ" to "ষ", previewRows[1][0])
+        assertEquals("ম" to "\u0964", previewRows[1][4])
+        assertEquals("\u25CC\u09CD" to "\u25CC\u09C3", previewRows[1][5])
     }
 }

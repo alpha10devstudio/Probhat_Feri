@@ -145,9 +145,9 @@
     <string name="setting_lang_bn">বাংলা</string>
     <string name="setting_lang_en">English</string>
     <string name="setting_bangla_layout">Bangla Keyboard Layout</string>
-    <string name="setting_bangla_layout_sub">ডিফল্টভাবে Original Layout চালু থাকে। Beta Layout (Draft 6) পরীক্ষামূলক এবং এক ট্যাপে পরিবর্তন করা যায়।</string>
+    <string name="setting_bangla_layout_sub">ডিফল্টভাবে Original Layout চালু থাকে। নবপল্লব (Beta) স্পেসবার সোয়াইপ করেও সাথে সাথে পরিবর্তন করা যায়।</string>
     <string name="layout_opt_original">Original Layout (Default)</string>
-    <string name="layout_opt_beta_draft6">Beta Layout (Experimental — Draft 6)</string>
+    <string name="layout_opt_beta_draft6">নবপল্লব (Beta)</string>
     <string name="setting_lang_order">Available Language Order</string>
     <string name="lang_order_bn_first">বাংলা → English</string>
     <string name="lang_order_en_first">English → বাংলা</string>

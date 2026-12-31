@@ -1,0 +1,302 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1260 570" width="1260" height="570">
+  <defs>
+    <style>
+      .font { font-family: 'Noto Sans Bengali', 'Hind Siliguri', 'Kalpurush', 'Nirmala UI', sans-serif; }
+      .eng { font-family: 'Segoe UI', 'Roboto', 'Arial', sans-serif; font-weight: 700; font-size: 18px; }
+      .tier { font-size: 11px; font-weight: 600; }
+      .shift { font-size: 21px; font-weight: 500; opacity: 0.88; }
+      .normal { font-size: 36px; font-weight: 700; }
+      .pct { font-size: 10.5px; opacity: 0.78; }
+      .title { font-size: 24px; font-weight: 700; fill: #f8fafc; }
+      .subtitle { font-size: 13px; fill: #cbd5e1; }
+      .hand-label { font-size: 12px; font-weight: 700; fill: #94a3b8; }
+      .legend-txt { font-size: 12px; fill: #e2e8f0; }
+    </style>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1260" height="570" fill="#0b1120"/>
+
+  <!-- Header -->
+  <text x="630" y="38" text-anchor="middle" class="font title">প্রভাতফেরী — ২৬ জোড়ার চূড়ান্ত কীবোর্ড লেআউট</text>
+  <text x="630" y="61" text-anchor="middle" class="font subtitle">উপরে ছোট = Shift  |  মাঝে বড় = Normal  |  নিচে = ব্যবহারের হার (%)  |  ড্যাশড বর্ডার = ব্যতিক্রম (G ও H)</text>
+
+  <!-- Hand labels -->
+  <text x="335" y="83" text-anchor="middle" class="font hand-label">← বাম হাত (ব্যঞ্জনবর্ণ ও অযোগবাহ)</text>
+  <text x="925" y="83" text-anchor="middle" class="font hand-label">ডান হাত (ব্যঞ্জন + সব স্বরবর্ণ ও কারচিহ্ন) →</text>
+
+  <!-- ================= TOP ROW (10 keys, y=92) ================= -->
+  <!-- Q -->
+  <g transform="translate(45,92)">
+    <rect width="108" height="116" rx="12" fill="#d32f2f"/>
+    <text x="11" y="23" class="eng" fill="#fff">Q</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#fee2e2">স্তর ৫</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">ঢ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">ড</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#fee2e2">০.৬৩%</text>
+  </g>
+  <!-- W -->
+  <g transform="translate(163,92)">
+    <rect width="108" height="116" rx="12" fill="#ffe066"/>
+    <text x="11" y="23" class="eng" fill="#111827">W</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#374151">স্তর ৩</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ছ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">চ</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#374151">১.৩০%</text>
+  </g>
+  <!-- E -->
+  <g transform="translate(281,92)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">E</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">থ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">ত</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">৪.২৯%</text>
+  </g>
+  <!-- R -->
+  <g transform="translate(399,92)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">R</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">হ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">স</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">৪.৫০%</text>
+  </g>
+  <!-- T -->
+  <g transform="translate(517,92)">
+    <rect width="108" height="116" rx="12" fill="#ffe066"/>
+    <text x="11" y="23" class="eng" fill="#111827">T</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#374151">স্তর ৩</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ধ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">দ</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#374151">২.৪৬%</text>
+  </g>
+  <!-- Y -->
+  <g transform="translate(635,92)">
+    <rect width="108" height="116" rx="12" fill="#ff9800"/>
+    <text x="11" y="23" class="eng" fill="#111827">Y</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ৪</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ঘ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">গ</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">১.১৭%</text>
+  </g>
+  <!-- U -->
+  <g transform="translate(753,92)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">U</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ভ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">ব</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">৪.৪৬%</text>
+  </g>
+  <!-- I -->
+  <g transform="translate(871,92)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">I</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">য</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">য়</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">৩.৭৫%</text>
+  </g>
+  <!-- O -->
+  <g transform="translate(989,92)">
+    <rect width="108" height="116" rx="12" fill="#ffe066"/>
+    <text x="11" y="23" class="eng" fill="#111827">O</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#374151">স্তর ৩</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ঠ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">ট</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#374151">১.৬৭%</text>
+  </g>
+  <!-- P -->
+  <g transform="translate(1107,92)">
+    <rect width="108" height="116" rx="12" fill="#d32f2f"/>
+    <text x="11" y="23" class="eng" fill="#fff">P</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#fee2e2">স্তর ৫</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">ঞ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">ঙ</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#fee2e2">০.২৫%</text>
+  </g>
+
+  <!-- ================= MIDDLE ROW (9 keys, y=220) ================= -->
+  <!-- A -->
+  <g transform="translate(77,220)">
+    <rect width="108" height="116" rx="12" fill="#ffe066"/>
+    <text x="11" y="23" class="eng" fill="#111827">A</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#374151">স্তর ৩</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ষ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">শ</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#374151">২.৫৪%</text>
+  </g>
+  <!-- S -->
+  <g transform="translate(195,220)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">S</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">খ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">ক</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">৪.৮২%</text>
+  </g>
+  <!-- D -->
+  <g transform="translate(313,220)">
+    <rect width="108" height="116" rx="12" fill="#146c43"/>
+    <text x="11" y="23" class="eng" fill="#fff">D</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#d1fae5">স্তর ১</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">ণ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">ন</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#d1fae5">৫.০৪%</text>
+  </g>
+  <!-- F -->
+  <g transform="translate(431,220)">
+    <rect width="108" height="116" rx="12" fill="#146c43"/>
+    <text x="11" y="23" class="eng" fill="#fff">F</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#d1fae5">স্তর ১</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">ল</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">র</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#d1fae5">১১.৮২%</text>
+  </g>
+  <!-- G (Exception) -->
+  <g transform="translate(549,220)">
+    <rect width="108" height="116" rx="12" fill="#ff9800" stroke="#fef08a" stroke-width="2.5" stroke-dasharray="6,4"/>
+    <text x="11" y="23" class="eng" fill="#111827">G</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ৪*</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">।</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">ম</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">ব্যতিক্রম</text>
+  </g>
+  <!-- H (Exception) -->
+  <g transform="translate(667,220)">
+    <rect width="108" height="116" rx="12" fill="#ff9800" stroke="#fef08a" stroke-width="2.5" stroke-dasharray="6,4"/>
+    <text x="11" y="23" class="eng" fill="#111827">H</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ৪*</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">◌ৃ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">◌্</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">৮.০৩%*</text>
+  </g>
+  <!-- J -->
+  <g transform="translate(785,220)">
+    <rect width="108" height="116" rx="12" fill="#146c43"/>
+    <text x="11" y="23" class="eng" fill="#fff">J</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#d1fae5">স্তর ১</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">অ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">◌া</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#d1fae5">১০.১১%</text>
+  </g>
+  <!-- K -->
+  <g transform="translate(903,220)">
+    <rect width="108" height="116" rx="12" fill="#146c43"/>
+    <text x="11" y="23" class="eng" fill="#fff">K</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#d1fae5">স্তর ১</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">◌ী</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">◌ি</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#d1fae5">৭.৪৮%</text>
+  </g>
+  <!-- L -->
+  <g transform="translate(1021,220)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">L</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">◌ৈ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">◌ে</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">৬.০০%</text>
+  </g>
+
+  <!-- ================= BOTTOM ROW (7 keys, y=348) ================= -->
+  <!-- Z -->
+  <g transform="translate(137,348)">
+    <rect width="108" height="116" rx="12" fill="#6a1b9a"/>
+    <text x="11" y="23" class="eng" fill="#fff">Z</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#f3e8ff">স্তর ৬</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">ঃ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">◌ঁ</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#f3e8ff">০.১১%</text>
+  </g>
+  <!-- X -->
+  <g transform="translate(255,348)">
+    <rect width="108" height="116" rx="12" fill="#d32f2f"/>
+    <text x="11" y="23" class="eng" fill="#fff">X</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#fee2e2">স্তর ৫</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">ঢ়</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">ড়</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#fee2e2">০.১৯%</text>
+  </g>
+  <!-- C -->
+  <g transform="translate(373,348)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">C</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ফ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">প</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">২.৬৮%</text>
+  </g>
+  <!-- V -->
+  <g transform="translate(491,348)">
+    <rect width="108" height="116" rx="12" fill="#ffe066"/>
+    <text x="11" y="23" class="eng" fill="#111827">V</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#374151">স্তর ৩</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">ঝ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">জ</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#374151">১.২৭%</text>
+  </g>
+  <!-- B -->
+  <g transform="translate(609,348)">
+    <rect width="108" height="116" rx="12" fill="#d32f2f"/>
+    <text x="11" y="23" class="eng" fill="#fff">B</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#fee2e2">স্তর ৫</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#fff">ৎ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#fff">ং</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#fee2e2">১.০৪%</text>
+  </g>
+  <!-- N -->
+  <g transform="translate(727,348)">
+    <rect width="108" height="116" rx="12" fill="#ffe066"/>
+    <text x="11" y="23" class="eng" fill="#111827">N</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#374151">স্তর ৩</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">◌ৌ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">◌ো</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#374151">১.৩২%</text>
+  </g>
+  <!-- M -->
+  <g transform="translate(845,348)">
+    <rect width="108" height="116" rx="12" fill="#88cf50"/>
+    <text x="11" y="23" class="eng" fill="#111827">M</text>
+    <text x="97" y="21" text-anchor="end" class="font tier" fill="#1f2937">স্তর ২</text>
+    <text x="54" y="49" text-anchor="middle" class="font shift" fill="#1f2937">◌ূ</text>
+    <text x="54" y="89" text-anchor="middle" class="font normal" fill="#111827">◌ু</text>
+    <text x="54" y="109" text-anchor="middle" class="font pct" fill="#1f2937">১.৭৭%</text>
+  </g>
+
+  <!-- Left / Right Hand Divider Line -->
+  <polyline points="630,88 630,214 662,214 662,342 722,342 722,470"
+            fill="none" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="6,5"/>
+
+  <!-- Legend Bar -->
+  <rect x="45" y="492" width="1170" height="54" rx="10" fill="#111827" stroke="#334155" stroke-width="1"/>
+  <g transform="translate(70,511)">
+    <rect width="16" height="16" rx="4" fill="#146c43"/>
+    <text x="24" y="13" class="font legend-txt">স্তর ১: সবচেয়ে সহজ (D,F,J,K)</text>
+  </g>
+  <g transform="translate(275,511)">
+    <rect width="16" height="16" rx="4" fill="#88cf50"/>
+    <text x="24" y="13" class="font legend-txt">স্তর ২: খুব সহজ</text>
+  </g>
+  <g transform="translate(415,511)">
+    <rect width="16" height="16" rx="4" fill="#ffe066"/>
+    <text x="24" y="13" class="font legend-txt">স্তর ৩: সহজ</text>
+  </g>
+  <g transform="translate(530,511)">
+    <rect width="16" height="16" rx="4" fill="#ff9800"/>
+    <text x="24" y="13" class="font legend-txt">স্তর ৪: মাঝারি (*G,H ব্যতিক্রম)</text>
+  </g>
+  <g transform="translate(755,511)">
+    <rect width="16" height="16" rx="4" fill="#d32f2f"/>
+    <text x="24" y="13" class="font legend-txt">স্তর ৫: কঠিন</text>
+  </g>
+  <g transform="translate(870,511)">
+    <rect width="16" height="16" rx="4" fill="#6a1b9a"/>
+    <text x="24" y="13" class="font legend-txt">স্তর ৬: বেশ কঠিন (Z)</text>
+  </g>
+  <g transform="translate(1035,519)">
+    <line x1="0" y1="-1" x2="22" y2="-1" stroke="#94a3b8" stroke-width="2.5" stroke-dasharray="4,3"/>
+    <text x="28" y="4" class="font legend-txt">বাম/ডান হাত বিভাজন</text>
+  </g>
+</svg>

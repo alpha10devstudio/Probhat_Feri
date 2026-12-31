@@ -541,6 +541,19 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         scheduleRefreshSuggestions()
     }
 
+    override fun onBanglaLayoutChanged(layoutId: BanglaLayoutId) {
+        stopVoiceIfActive()
+        if (currentSettings.banglaLayoutId == layoutId) return
+        currentSettings = currentSettings.copy(banglaLayoutId = layoutId)
+        lastAutoCorrection = null
+        suppressedAutoCorrectWord = null
+        lastSuggestionFingerprint = null
+        scheduleRefreshSuggestions()
+        serviceScope.launch {
+            settingsRepository.setBanglaLayoutId(layoutId)
+        }
+    }
+
     private fun toggleLanguageFromShortcut() {
         stopVoiceIfActive()
         val kbView = binding?.probhatKeyboardView

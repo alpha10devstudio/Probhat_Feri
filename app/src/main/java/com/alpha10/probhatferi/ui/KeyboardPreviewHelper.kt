@@ -92,7 +92,7 @@ object KeyboardPreviewHelper {
             val sampleBar = TextView(context).apply {
                 text = if (settings.defaultLanguage == KeyboardLanguage.BENGALI) {
                     if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) {
-                        "বাংলা কিবোর্ড Preview (Beta Draft 6)"
+                        "বাংলা কিবোর্ড Preview (নবপল্লব)"
                     } else {
                         "বাংলা কিবোর্ড Preview"
                     }

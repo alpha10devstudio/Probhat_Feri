@@ -7,12 +7,12 @@ import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 
 /**
  * Safe loader, validator, and in-memory cache for the experimental
- * ProbhatFeri draft 6 Beta layout JSON.
+ * নবপল্লব Beta layout JSON.
  *
  * Preserves precomposed nukta code points verbatim:
- *  - normal.t = য় (U+09DF)
- *  - shift.e  = ড় (U+09DC)
- *  - shift.t  = ঢ় (U+09DD)
+ *  - normal.i = য় (U+09DF)
+ *  - normal.x = ড় (U+09DC)
+ *  - shift.x  = ঢ় (U+09DD)
  *
  * If the asset is missing, unreadable, malformed, or incomplete, callers
  * cleanly receive a fallback [LayoutDefinition] pointing to [OriginalLayout].
@@ -21,7 +21,7 @@ object BetaLayout {
 
     private const val TAG = "BetaLayout"
     const val ASSET_PATH = "layouts/probhatferi_beta_draft6.json"
-    const val DEFAULT_DISPLAY_NAME = "ProbhatFeri draft 6"
+    const val DEFAULT_DISPLAY_NAME = "নবপল্লব"
 
     private val REQUIRED_KEY_IDS: List<String> = ('a'..'z').map { it.toString() }
 
@@ -95,14 +95,14 @@ object BetaLayout {
         }
 
         // Diagnostic check: ensure Beta layout retains precomposed nukta code points when present.
-        val tBase = resolvedKeys["KeyT"]?.base
-        val eShift = resolvedKeys["KeyE"]?.shift
-        val tShift = resolvedKeys["KeyT"]?.shift
-        if (tBase != "\u09DF" || eShift != "\u09DC" || tShift != "\u09DD") {
+        val iBase = resolvedKeys["KeyI"]?.base
+        val xBase = resolvedKeys["KeyX"]?.base
+        val xShift = resolvedKeys["KeyX"]?.shift
+        if (iBase != "\u09DF" || xBase != "\u09DC" || xShift != "\u09DD") {
             runCatching {
                 Log.w(
                     TAG,
-                    "Unexpected nukta code points in Beta layout JSON (t=$tBase, shift.e=$eShift, shift.t=$tShift)"
+                    "Unexpected nukta code points in Beta layout JSON (i=$iBase, x=$xBase, shift.x=$xShift)"
                 )
             }
         }

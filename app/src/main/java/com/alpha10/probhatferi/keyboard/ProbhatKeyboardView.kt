@@ -67,6 +67,7 @@ import com.alpha10.probhatferi.layout.EmojiCatalog
 import com.alpha10.probhatferi.layout.EnglishLayout
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.layout.SymbolLayout
+import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
 import com.alpha10.probhatferi.layout.beta.LayoutManager
 import com.alpha10.probhatferi.typing.CalculatorEvaluation
 import com.alpha10.probhatferi.typing.SmartCalculatorEngine
@@ -94,6 +95,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         fun onLongPressSend()
         fun onShiftSelectionCaseRequested(): Boolean
         fun onLanguageChanged(language: KeyboardLanguage)
+        fun onBanglaLayoutChanged(layoutId: BanglaLayoutId)
         fun onThemeToggleRequested(newMode: KeyboardThemeMode)
         fun onOpenSettings()
         fun onToggleVoiceTyping()
@@ -4036,7 +4038,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             LayoutParams(0, LayoutParams.MATCH_PARENT, punctWeight).apply { marginEnd = spacingPx }
         )
 
-        val spaceLabel = if (language == KeyboardLanguage.BENGALI) "প্রভাতফেরী" else "English"
+        val isBengaliNormal = language == KeyboardLanguage.BENGALI && !inSymbolMode
+        val spaceLabel = if (language == KeyboardLanguage.BENGALI) {
+            if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) "নবপল্লব" else "প্রভাতফেরী"
+        } else {
+            "English"
+        }
         bottomRow.addView(
             buildSpaceKey(
                 label = spaceLabel,
@@ -4046,6 +4053,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                     if (settings.spaceSwipeLanguageSwitch) {
                         switchLanguage(1)
                     }
+                },
+                onSwipeLeft = if (isBengaliNormal) {
+                    { switchBanglaLayout(BanglaLayoutId.ORIGINAL) }
+                } else {
+                    null
+                },
+                onSwipeRight = if (isBengaliNormal) {
+                    { switchBanglaLayout(BanglaLayoutId.BETA_DRAFT_6) }
+                } else {
+                    null
                 }
             ),
             LayoutParams(0, LayoutParams.MATCH_PARENT, spaceWeight)
@@ -4319,7 +4336,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         label: String,
         colors: ResolvedThemePalette,
         onTap: () -> Unit,
-        onHorizontalSwipe: () -> Unit
+        onHorizontalSwipe: () -> Unit,
+        onSwipeLeft: (() -> Unit)? = null,
+        onSwipeRight: (() -> Unit)? = null
     ): View {
         val dim = resolvedDimensions
         val normalBg = keyDrawable(colors.keyBg, colors, isPressed = false)
@@ -4354,6 +4373,8 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         var swiped = false
         var tapFiredOnDown = false
         val swipeThreshold = dp(36)
+        val hasDirectionalSwipe = onSwipeLeft != null || onSwipeRight != null
+        val handleHorizontalSwipe = hasDirectionalSwipe || settings.spaceSwipeLanguageSwitch
 
         container.setOnTouchListener { v, event ->
             when (event.actionMasked) {
@@ -4371,16 +4392,21 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                         v.translationY = pressShiftPx
                     }
                     performKeyFeedback(v, AudioManager.FX_KEYPRESS_SPACEBAR)
-                    if (!settings.spaceSwipeLanguageSwitch) {
+                    if (!handleHorizontalSwipe) {
                         tapFiredOnDown = true
                         onTap()
                     }
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    if (settings.spaceSwipeLanguageSwitch && !swiped && abs(event.x - downX) > swipeThreshold) {
+                    val dx = event.x - downX
+                    if (handleHorizontalSwipe && !swiped && abs(dx) > swipeThreshold) {
                         swiped = true
-                        onHorizontalSwipe()
+                        if (hasDirectionalSwipe) {
+                            if (dx < 0f) onSwipeLeft?.invoke() else onSwipeRight?.invoke()
+                        } else {
+                            onHorizontalSwipe()
+                        }
                     }
                     true
                 }
@@ -4871,6 +4897,14 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val next = seq[nextIdx]
         setLanguage(next)
         listener?.onLanguageChanged(next)
+    }
+
+    private fun switchBanglaLayout(target: BanglaLayoutId) {
+        if (settings.banglaLayoutId == target) return
+        cancelVoiceIfActive()
+        settings = settings.copy(banglaLayoutId = target)
+        render()
+        listener?.onBanglaLayoutChanged(target)
     }
 
     private fun performKeyFeedback(
