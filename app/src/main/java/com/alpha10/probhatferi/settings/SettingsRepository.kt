@@ -21,6 +21,7 @@ import com.alpha10.probhatferi.data.ThemeCodec
 import com.alpha10.probhatferi.data.ThemeImageStorage
 import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.data.VoiceLanguageMode
+import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
@@ -93,6 +94,7 @@ class SettingsRepository(private val context: Context) {
         val DEFAULT_3D_SEEDED = booleanPreferencesKey("default_3d_keys_seeded")
 
         val DEFAULT_LANGUAGE = stringPreferencesKey("default_language")
+        val BANGLA_LAYOUT_ID = stringPreferencesKey("bangla_layout_id")
         val AVAILABLE_LANGUAGE_ORDER = stringPreferencesKey("available_language_order")
         val LANGUAGE_KEY_ENABLED = booleanPreferencesKey("language_key_enabled")
         val NUMBER_ROW_ENABLED = booleanPreferencesKey("number_row_enabled")
@@ -252,6 +254,9 @@ class SettingsRepository(private val context: Context) {
                 defaultLanguage = prefs[Keys.DEFAULT_LANGUAGE]?.let {
                     runCatching { KeyboardLanguage.valueOf(it) }.getOrNull()
                 } ?: KeyboardLanguage.BENGALI,
+                banglaLayoutId = prefs[Keys.BANGLA_LAYOUT_ID]?.let {
+                    runCatching { BanglaLayoutId.valueOf(it) }.getOrNull()
+                } ?: BanglaLayoutId.ORIGINAL,
                 availableLanguageOrder = prefs[Keys.AVAILABLE_LANGUAGE_ORDER]?.let {
                     runCatching { LanguageOrder.valueOf(it) }.getOrNull()
                 } ?: LanguageOrder.BENGALI_FIRST,
@@ -757,6 +762,10 @@ class SettingsRepository(private val context: Context) {
         context.probhatSettingsDataStore.edit { it[Keys.DEFAULT_LANGUAGE] = language.name }
     }
 
+    suspend fun setBanglaLayoutId(layoutId: BanglaLayoutId) {
+        context.probhatSettingsDataStore.edit { it[Keys.BANGLA_LAYOUT_ID] = layoutId.name }
+    }
+
     suspend fun setAvailableLanguageOrder(order: LanguageOrder) {
         context.probhatSettingsDataStore.edit { it[Keys.AVAILABLE_LANGUAGE_ORDER] = order.name }
     }
@@ -880,6 +889,7 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.SMART_ENTER_LONG_PRESS_SEND_DURATION_MS)
             prefs.remove(Keys.PERSONALIZED_SUGGESTIONS_ENABLED)
             prefs.remove(Keys.AUTO_CORRECT_ENABLED)
+            prefs.remove(Keys.BANGLA_LAYOUT_ID)
             prefs.remove(Keys.AVAILABLE_LANGUAGE_ORDER)
             prefs.remove(Keys.DEVELOPER_DIAGNOSTIC_MODE)
         }

@@ -26,6 +26,9 @@ import com.alpha10.probhatferi.data.ThemeImageStorage
 import com.alpha10.probhatferi.data.ThemePaletteResolver
 import com.alpha10.probhatferi.keyboard.FontManager
 import com.alpha10.probhatferi.keyboard.KeyFontRole
+import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
+import com.alpha10.probhatferi.layout.beta.BetaLayoutAdapter
+import com.alpha10.probhatferi.layout.beta.LayoutManager
 
 object KeyboardPreviewHelper {
 
@@ -88,7 +91,11 @@ object KeyboardPreviewHelper {
         if (showSampleBar) {
             val sampleBar = TextView(context).apply {
                 text = if (settings.defaultLanguage == KeyboardLanguage.BENGALI) {
-                    "বাংলা কিবোর্ড Preview"
+                    if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) {
+                        "বাংলা কিবোর্ড Preview (Beta Draft 6)"
+                    } else {
+                        "বাংলা কিবোর্ড Preview"
+                    }
                 } else {
                     "English Keyboard Preview"
                 }
@@ -202,8 +209,16 @@ object KeyboardPreviewHelper {
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = spacingPx + dp(context, 2) })
 
-        val row1 = listOf("ক" to "খ", "খ" to "ঘ", "গ" to "ঙ", "ঘ" to "ঞ", "ঙ" to "ং", "চ" to "ছ", "ছ" to "জ", "জ" to "ঝ")
-        val row2 = listOf("ট" to "ঠ", "ঠ" to "ঢ", "ড" to "ঢ", "ত" to "থ", "থ" to "দ", "দ" to "ধ", "ধ" to "ন", "ন" to "ণ")
+        val previewRows = if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) {
+            BetaLayoutAdapter.buildPreviewRows(LayoutManager.getLayout(settings.banglaLayoutId, context))
+        } else {
+            emptyList()
+        }
+        val row1 = previewRows.getOrNull(0)
+            ?: listOf("ক" to "খ", "খ" to "ঘ", "গ" to "ঙ", "ঘ" to "ঞ", "ঙ" to "ং", "চ" to "ছ", "ছ" to "জ", "জ" to "ঝ")
+        val row2 = previewRows.getOrNull(1)
+            ?: listOf("ট" to "ঠ", "ঠ" to "ঢ", "ড" to "ঢ", "ত" to "থ", "থ" to "দ", "দ" to "ধ", "ধ" to "ন", "ন" to "ণ")
+        val isBetaPreview = previewRows.size >= 2
 
         fun buildRow(items: List<Pair<String, String>>): LinearLayout {
             return LinearLayout(context).apply {
@@ -224,7 +239,7 @@ object KeyboardPreviewHelper {
                     val mainTv = TextView(context).apply {
                         text = label
                         setTextColor(palette.text)
-                        setTextSize(TypedValue.COMPLEX_UNIT_SP, bnSp)
+                        setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isBetaPreview) bnSp.coerceAtMost(14f) else bnSp)
                         typeface = fontManager.resolveTypeface(
                             label,
                             KeyFontRole.BENGALI,
@@ -241,7 +256,14 @@ object KeyboardPreviewHelper {
                         val hintTv = TextView(context).apply {
                             text = hint
                             setTextColor(palette.muted)
-                            setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f)
+                            setTextSize(TypedValue.COMPLEX_UNIT_SP, if (isBetaPreview) 7.5f else 8f)
+                            if (isBetaPreview) {
+                                typeface = fontManager.resolveTypeface(
+                                    hint,
+                                    KeyFontRole.BENGALI,
+                                    settings.bengaliFontWeight.weight
+                                )
+                            }
                             includeFontPadding = false
                         }
                         cell.addView(hintTv, FrameLayout.LayoutParams(

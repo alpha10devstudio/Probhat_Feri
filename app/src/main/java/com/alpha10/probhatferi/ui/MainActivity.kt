@@ -54,6 +54,8 @@ import com.alpha10.probhatferi.ime.ProbhatFeriImeService
 import com.alpha10.probhatferi.ime.ShortcutManager
 import com.alpha10.probhatferi.keyboard.FontManager
 import com.alpha10.probhatferi.keyboard.KeyFeedbackController
+import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
+import com.alpha10.probhatferi.layout.beta.LayoutManager
 import com.alpha10.probhatferi.settings.SettingsRepository
 import com.alpha10.probhatferi.typing.PersonalizedSuggestionRepository
 import com.google.android.material.button.MaterialButton
@@ -140,6 +142,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         settingsRepository = SettingsRepository(applicationContext)
+        LayoutManager.ensureLoaded(applicationContext)
         personalizedRepository = PersonalizedSuggestionRepository.getInstance(applicationContext)
         fontManager = FontManager(applicationContext)
         shortcutManager = ShortcutManager(applicationContext)
@@ -636,6 +639,15 @@ class MainActivity : AppCompatActivity() {
             if (isBindingSettings) return@setOnCheckedChangeListener
             val lang = if (checkedId == R.id.rbLangEnglish) KeyboardLanguage.ENGLISH else KeyboardLanguage.BENGALI
             lifecycleScope.launch { settingsRepository.setDefaultLanguage(lang) }
+        }
+        t.rgBanglaLayout.setOnCheckedChangeListener { _, checkedId ->
+            if (isBindingSettings) return@setOnCheckedChangeListener
+            val layoutId = if (checkedId == R.id.rbLayoutBetaDraft6) {
+                BanglaLayoutId.BETA_DRAFT_6
+            } else {
+                BanglaLayoutId.ORIGINAL
+            }
+            lifecycleScope.launch { settingsRepository.setBanglaLayoutId(layoutId) }
         }
         t.rgLanguageOrder.setOnCheckedChangeListener { _, checkedId ->
             if (isBindingSettings) return@setOnCheckedChangeListener
@@ -2075,6 +2087,10 @@ class MainActivity : AppCompatActivity() {
                     when (s.defaultLanguage) {
                         KeyboardLanguage.BENGALI -> t.rgDefaultLanguage.check(R.id.rbLangBengali)
                         KeyboardLanguage.ENGLISH -> t.rgDefaultLanguage.check(R.id.rbLangEnglish)
+                    }
+                    when (s.banglaLayoutId) {
+                        BanglaLayoutId.ORIGINAL -> t.rgBanglaLayout.check(R.id.rbLayoutOriginal)
+                        BanglaLayoutId.BETA_DRAFT_6 -> t.rgBanglaLayout.check(R.id.rbLayoutBetaDraft6)
                     }
                     when (s.availableLanguageOrder) {
                         LanguageOrder.BENGALI_FIRST -> t.rgLanguageOrder.check(R.id.rbOrderBnFirst)

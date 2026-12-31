@@ -32,7 +32,8 @@ import com.alpha10.probhatferi.data.ThemePresetCatalog
 import com.alpha10.probhatferi.data.VoiceLanguageMode
 import com.alpha10.probhatferi.databinding.KeyboardRootBinding
 import com.alpha10.probhatferi.keyboard.ProbhatKeyboardView
-import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
+import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
+import com.alpha10.probhatferi.layout.beta.LayoutManager
 import com.alpha10.probhatferi.settings.SettingsRepository
 import com.alpha10.probhatferi.typing.DictionaryRepository
 import com.alpha10.probhatferi.typing.InputConnectionHelper
@@ -61,6 +62,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
 
     private data class SuggestionFingerprint(
         val language: KeyboardLanguage,
+        val banglaLayoutId: BanglaLayoutId,
         val beforeText: String,
         val personalizedEnabled: Boolean,
         val autoCorrectEnabled: Boolean,
@@ -117,6 +119,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         settingsRepository = SettingsRepository(applicationContext)
         clipboardRepository = ClipboardRepository(applicationContext)
         personalizedRepository = PersonalizedSuggestionRepository.getInstance(applicationContext)
+        LayoutManager.ensureLoaded(applicationContext)
         shortcutManager = ShortcutManager(applicationContext) {
             toggleLanguageFromShortcut()
         }
@@ -598,10 +601,15 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         val activePrefix = WordSuggestionEngine.extractActivePrefix(before, lang)
         val prevWord = WordSuggestionEngine.extractPreviousWordBeforeActivePrefix(before, lang, activePrefix)
 
-        val applied = inputHelper.applySuggestion(currentInputConnection, lang, word)
+        val commitWord = if (lang == KeyboardLanguage.BENGALI) {
+            LayoutManager.normalizeSuggestionOutput(currentSettings.banglaLayoutId, word)
+        } else {
+            word
+        }
+        val applied = inputHelper.applySuggestion(currentInputConnection, lang, commitWord)
         if (applied && currentSettings.personalizedSuggestionsEnabled && editorProfile.allowPersonalizedLearning) {
             personalizedRepository.recordCommittedWordAsync(
-                word = word,
+                word = commitWord,
                 prevWord = prevWord.takeIf { it.isNotEmpty() },
                 language = lang
             )
@@ -925,8 +933,10 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         val autoCorrectEnabled = currentSettings.autoCorrectEnabled
         val allowPersonalized = editorProfile.allowPersonalizedLearning
         val allowAutoCorrect = editorProfile.allowAutoCorrect
+        val layoutId = currentSettings.banglaLayoutId
         val fingerprint = SuggestionFingerprint(
             language = lang,
+            banglaLayoutId = layoutId,
             beforeText = before,
             personalizedEnabled = personalizedEnabled,
             autoCorrectEnabled = autoCorrectEnabled,
@@ -943,7 +953,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         runCatching {
             suggestionExecutor.execute {
                 if (suggestionGeneration.get() != gen) return@execute
-                val items = WordSuggestionEngine.suggestContextual(
+                val rawItems = WordSuggestionEngine.suggestContextual(
                     textBeforeCursor = before,
                     language = lang,
                     limit = 3,
@@ -952,6 +962,11 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
                     allowPersonalized = allowPersonalized,
                     allowAutoCorrect = allowAutoCorrect
                 )
+                val items = if (lang == KeyboardLanguage.BENGALI) {
+                    rawItems.map { LayoutManager.normalizeSuggestionOutput(layoutId, it) }
+                } else {
+                    rawItems
+                }
                 if (suggestionGeneration.get() != gen) return@execute
                 voiceHandler.post {
                     if (suggestionGeneration.get() == gen && binding?.probhatKeyboardView === kbView) {
@@ -1342,41 +1357,11 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     }
 
     private fun mapPhysicalKeyToBangla(keyCode: Int, shifted: Boolean): String? {
-        if (!shifted && keyCode in KeyEvent.KEYCODE_0..KeyEvent.KEYCODE_9) {
-            val idx = if (keyCode == KeyEvent.KEYCODE_0) 9 else keyCode - KeyEvent.KEYCODE_1
-            return ProbhatBanglaLayout.BENGALI_DIGITS.getOrNull(idx)
-        }
-        val codeName = when (keyCode) {
-            KeyEvent.KEYCODE_Q -> "KeyQ"
-            KeyEvent.KEYCODE_W -> "KeyW"
-            KeyEvent.KEYCODE_E -> "KeyE"
-            KeyEvent.KEYCODE_R -> "KeyR"
-            KeyEvent.KEYCODE_T -> "KeyT"
-            KeyEvent.KEYCODE_Y -> "KeyY"
-            KeyEvent.KEYCODE_U -> "KeyU"
-            KeyEvent.KEYCODE_I -> "KeyI"
-            KeyEvent.KEYCODE_O -> "KeyO"
-            KeyEvent.KEYCODE_P -> "KeyP"
-            KeyEvent.KEYCODE_A -> "KeyA"
-            KeyEvent.KEYCODE_S -> "KeyS"
-            KeyEvent.KEYCODE_D -> "KeyD"
-            KeyEvent.KEYCODE_F -> "KeyF"
-            KeyEvent.KEYCODE_G -> "KeyG"
-            KeyEvent.KEYCODE_H -> "KeyH"
-            KeyEvent.KEYCODE_J -> "KeyJ"
-            KeyEvent.KEYCODE_K -> "KeyK"
-            KeyEvent.KEYCODE_L -> "KeyL"
-            KeyEvent.KEYCODE_Z -> "KeyZ"
-            KeyEvent.KEYCODE_X -> "KeyX"
-            KeyEvent.KEYCODE_C -> "KeyC"
-            KeyEvent.KEYCODE_V -> "KeyV"
-            KeyEvent.KEYCODE_B -> "KeyB"
-            KeyEvent.KEYCODE_N -> "KeyN"
-            KeyEvent.KEYCODE_M -> "KeyM"
-            else -> null
-        } ?: return null
-
-        val mapping = ProbhatBanglaLayout.KEYS[codeName] ?: return null
-        return if (shifted) mapping.shift else mapping.base
+        return LayoutManager.resolvePhysicalKey(
+            layoutId = currentSettings.banglaLayoutId,
+            keyCode = keyCode,
+            shifted = shifted,
+            context = applicationContext
+        )
     }
 }

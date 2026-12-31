@@ -67,6 +67,7 @@ import com.alpha10.probhatferi.layout.EmojiCatalog
 import com.alpha10.probhatferi.layout.EnglishLayout
 import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.layout.SymbolLayout
+import com.alpha10.probhatferi.layout.beta.LayoutManager
 import com.alpha10.probhatferi.typing.CalculatorEvaluation
 import com.alpha10.probhatferi.typing.SmartCalculatorEngine
 import java.util.concurrent.Executors
@@ -1759,6 +1760,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val shifted = shiftState != ShiftState.OFF
         val bengaliTextSizeSp = dim.scaleKeyFont(settings.bengaliFontSizeSp.toFloat())
         val englishTextSizeSp = dim.scaleKeyFont(settings.englishFontSizeSp.toFloat())
+        val activeBanglaLayout = LayoutManager.getLayout(settings.banglaLayoutId, context)
 
         if (settings.numberRowEnabled) {
             val numRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
@@ -1774,7 +1776,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             }
             val numSizeSp = dim.scaleKeyFont(baseNumSizeSp)
             for (i in 0 until 10) {
-                val bnDigit = ProbhatBanglaLayout.BENGALI_DIGITS[i]
+                val bnDigit = activeBanglaLayout.bengaliDigits[i]
                 val enDigit = EnglishLayout.DIGITS_NORMAL[i]
                 val enShift = EnglishLayout.DIGITS_SHIFT[i]
                 val isOppositeDigitSwitch = language == KeyboardLanguage.BENGALI || !shifted
@@ -1817,7 +1819,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             root.addView(numRow, weightedRowParams(spacingPx))
         }
 
-        ProbhatBanglaLayout.ALL_ROWS.forEachIndexed { rowIndex, rowCodes ->
+        activeBanglaLayout.rows.forEachIndexed { rowIndex, rowCodes ->
             val padPx = if (rowIndex == 1) dp(16) else 0
             val rowLayout = createRowLayout(spacingPx, horizontalPaddingPx = padPx)
 
@@ -1829,12 +1831,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
             rowCodes.forEachIndexed { colIndex, code ->
                 val view = if (language == KeyboardLanguage.BENGALI) {
-                    val mapping = ProbhatBanglaLayout.KEYS.getValue(code)
+                    val mapping = activeBanglaLayout.keys.getValue(code)
                     val rawChar = if (shifted) mapping.shift else mapping.base
                     val rawHint = if (shifted) mapping.base else mapping.shift
                     buildTextKey(
-                        label = ProbhatBanglaLayout.displayLabel(rawChar),
-                        hint = ProbhatBanglaLayout.displayLabel(rawHint),
+                        label = LayoutManager.displayLabel(rawChar),
+                        hint = LayoutManager.displayLabel(rawHint),
                         keyId = if (settings.showKeyIds) mapping.id else null,
                         isSpecial = false,
                         fontRole = KeyFontRole.BENGALI,

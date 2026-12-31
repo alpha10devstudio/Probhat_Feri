@@ -1,5 +1,7 @@
 package com.alpha10.probhatferi.data
 
+import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
+
 data class KeyboardSettings(
     // Typing & Gestures
     val directShiftLongPressEnabled: Boolean = true,
@@ -65,6 +67,7 @@ data class KeyboardSettings(
 
     // Language
     val defaultLanguage: KeyboardLanguage = KeyboardLanguage.BENGALI,
+    val banglaLayoutId: BanglaLayoutId = BanglaLayoutId.ORIGINAL,
     val availableLanguageOrder: LanguageOrder = LanguageOrder.BENGALI_FIRST,
     val languageKeyEnabled: Boolean = true,
     val numberRowEnabled: Boolean = true,
