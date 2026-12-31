@@ -1,6 +1,16 @@
 package com.alpha10.probhatferi.layout.beta
 
 import android.content.Context
+import com.alpha10.probhatferi.data.KeyboardLanguage
+
+/**
+ * Represents a selectable active keyboard state inside the 3-layout spacebar cycle:
+ * Original Bengali (প্রভাতফেরী), Beta Bengali (নবপল্লব), and English.
+ */
+data class ActiveKeyboardMode(
+    val language: KeyboardLanguage,
+    val banglaLayoutId: BanglaLayoutId
+)
 
 /**
  * Single central router selecting between [OriginalLayout] (default) and
@@ -68,6 +78,41 @@ object LayoutManager {
         } else {
             word
         }
+    }
+
+    /**
+     * Cycles across all three layouts (প্রভাতফেরী, নবপল্লব, English) on spacebar horizontal swipe.
+     * Visiting English preserves [currentBanglaLayout] until the user lands on a Bengali layout.
+     */
+    fun nextKeyboardMode(
+        currentLanguage: KeyboardLanguage,
+        currentBanglaLayout: BanglaLayoutId,
+        direction: Int,
+        englishFirst: Boolean = false
+    ): ActiveKeyboardMode {
+        val cycle = if (englishFirst) {
+            listOf(
+                ActiveKeyboardMode(KeyboardLanguage.ENGLISH, currentBanglaLayout),
+                ActiveKeyboardMode(KeyboardLanguage.BENGALI, BanglaLayoutId.ORIGINAL),
+                ActiveKeyboardMode(KeyboardLanguage.BENGALI, BanglaLayoutId.BETA_DRAFT_6)
+            )
+        } else {
+            listOf(
+                ActiveKeyboardMode(KeyboardLanguage.BENGALI, BanglaLayoutId.ORIGINAL),
+                ActiveKeyboardMode(KeyboardLanguage.BENGALI, BanglaLayoutId.BETA_DRAFT_6),
+                ActiveKeyboardMode(KeyboardLanguage.ENGLISH, currentBanglaLayout)
+            )
+        }
+        val currentIndex = if (currentLanguage == KeyboardLanguage.ENGLISH) {
+            cycle.indexOfFirst { it.language == KeyboardLanguage.ENGLISH }
+        } else {
+            cycle.indexOfFirst {
+                it.language == KeyboardLanguage.BENGALI && it.banglaLayoutId == currentBanglaLayout
+            }
+        }.coerceAtLeast(0)
+        val step = if (direction >= 0) 1 else -1
+        val nextIndex = (currentIndex + step + cycle.size) % cycle.size
+        return cycle[nextIndex]
     }
 
     fun displayLabel(char: String): String = BetaLayoutAdapter.displayLabel(char)

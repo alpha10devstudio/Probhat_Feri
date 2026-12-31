@@ -55,6 +55,7 @@ import com.alpha10.probhatferi.data.ExtraSymbolItem
 import com.alpha10.probhatferi.data.KeyboardLanguage
 import com.alpha10.probhatferi.data.KeyboardSettings
 import com.alpha10.probhatferi.data.KeyboardThemeMode
+import com.alpha10.probhatferi.data.LanguageOrder
 import com.alpha10.probhatferi.data.LongPressOption
 import com.alpha10.probhatferi.data.ResolvedThemePalette
 import com.alpha10.probhatferi.data.ShiftState
@@ -4038,7 +4039,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             LayoutParams(0, LayoutParams.MATCH_PARENT, punctWeight).apply { marginEnd = spacingPx }
         )
 
-        val isBengaliNormal = language == KeyboardLanguage.BENGALI && !inSymbolMode
+        val isNormalMode = !inSymbolMode
         val spaceLabel = if (language == KeyboardLanguage.BENGALI) {
             if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) "নবপল্লব" else "প্রভাতফেরী"
         } else {
@@ -4051,16 +4052,16 @@ class ProbhatKeyboardView @JvmOverloads constructor(
                 onTap = { listener?.onCommitText(" ") },
                 onHorizontalSwipe = {
                     if (settings.spaceSwipeLanguageSwitch) {
-                        switchLanguage(1)
+                        cycleKeyboardLayout(1)
                     }
                 },
-                onSwipeLeft = if (isBengaliNormal) {
-                    { switchBanglaLayout(BanglaLayoutId.ORIGINAL) }
+                onSwipeLeft = if (isNormalMode) {
+                    { cycleKeyboardLayout(-1) }
                 } else {
                     null
                 },
-                onSwipeRight = if (isBengaliNormal) {
-                    { switchBanglaLayout(BanglaLayoutId.BETA_DRAFT_6) }
+                onSwipeRight = if (isNormalMode) {
+                    { cycleKeyboardLayout(1) }
                 } else {
                     null
                 }
@@ -4899,12 +4900,28 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         listener?.onLanguageChanged(next)
     }
 
-    private fun switchBanglaLayout(target: BanglaLayoutId) {
-        if (settings.banglaLayoutId == target) return
+    private fun cycleKeyboardLayout(direction: Int) {
         cancelVoiceIfActive()
-        settings = settings.copy(banglaLayoutId = target)
-        render()
-        listener?.onBanglaLayoutChanged(target)
+        val englishFirst = settings.availableLanguageOrder == LanguageOrder.ENGLISH_FIRST
+        val next = LayoutManager.nextKeyboardMode(
+            currentLanguage = language,
+            currentBanglaLayout = settings.banglaLayoutId,
+            direction = direction,
+            englishFirst = englishFirst
+        )
+        val langChanged = next.language != language
+        val layoutChanged = next.banglaLayoutId != settings.banglaLayoutId
+        if (!langChanged && !layoutChanged) return
+        settings = settings.copy(banglaLayoutId = next.banglaLayoutId)
+        if (langChanged) {
+            setLanguage(next.language)
+            listener?.onLanguageChanged(next.language)
+        } else {
+            render()
+        }
+        if (layoutChanged) {
+            listener?.onBanglaLayoutChanged(next.banglaLayoutId)
+        }
     }
 
     private fun performKeyFeedback(

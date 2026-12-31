@@ -209,4 +209,50 @@ class BetaLayoutTest {
         assertEquals("ম" to "\u0964", previewRows[1][4])
         assertEquals("\u25CC\u09CD" to "\u25CC\u09C3", previewRows[1][5])
     }
+
+    @Test
+    fun spacebarThreeLayoutCycleCoversOriginalNobopollobAndEnglish() {
+        // Default BENGALI_FIRST order: Original -> নবপল্লব -> English -> Original
+        val s1 = LayoutManager.nextKeyboardMode(KeyboardLanguage.BENGALI, BanglaLayoutId.ORIGINAL, direction = 1)
+        assertEquals(KeyboardLanguage.BENGALI, s1.language)
+        assertEquals(BanglaLayoutId.BETA_DRAFT_6, s1.banglaLayoutId)
+
+        val s2 = LayoutManager.nextKeyboardMode(s1.language, s1.banglaLayoutId, direction = 1)
+        assertEquals(KeyboardLanguage.ENGLISH, s2.language)
+        assertEquals(BanglaLayoutId.BETA_DRAFT_6, s2.banglaLayoutId)
+
+        val s3 = LayoutManager.nextKeyboardMode(s2.language, s2.banglaLayoutId, direction = 1)
+        assertEquals(KeyboardLanguage.BENGALI, s3.language)
+        assertEquals(BanglaLayoutId.ORIGINAL, s3.banglaLayoutId)
+
+        // Reverse swipe (left) from Original -> English -> নবপল্লব -> Original
+        val r1 = LayoutManager.nextKeyboardMode(KeyboardLanguage.BENGALI, BanglaLayoutId.ORIGINAL, direction = -1)
+        assertEquals(KeyboardLanguage.ENGLISH, r1.language)
+        assertEquals(BanglaLayoutId.ORIGINAL, r1.banglaLayoutId)
+
+        val r2 = LayoutManager.nextKeyboardMode(r1.language, r1.banglaLayoutId, direction = -1)
+        assertEquals(KeyboardLanguage.BENGALI, r2.language)
+        assertEquals(BanglaLayoutId.BETA_DRAFT_6, r2.banglaLayoutId)
+
+        val r3 = LayoutManager.nextKeyboardMode(r2.language, r2.banglaLayoutId, direction = -1)
+        assertEquals(KeyboardLanguage.BENGALI, r3.language)
+        assertEquals(BanglaLayoutId.ORIGINAL, r3.banglaLayoutId)
+
+        // ENGLISH_FIRST order: English -> Original -> নবপল্লব -> English
+        val e1 = LayoutManager.nextKeyboardMode(
+            KeyboardLanguage.ENGLISH,
+            BanglaLayoutId.ORIGINAL,
+            direction = 1,
+            englishFirst = true
+        )
+        assertEquals(KeyboardLanguage.BENGALI, e1.language)
+        assertEquals(BanglaLayoutId.ORIGINAL, e1.banglaLayoutId)
+
+        val e2 = LayoutManager.nextKeyboardMode(e1.language, e1.banglaLayoutId, direction = 1, englishFirst = true)
+        assertEquals(KeyboardLanguage.BENGALI, e2.language)
+        assertEquals(BanglaLayoutId.BETA_DRAFT_6, e2.banglaLayoutId)
+
+        val e3 = LayoutManager.nextKeyboardMode(e2.language, e2.banglaLayoutId, direction = 1, englishFirst = true)
+        assertEquals(KeyboardLanguage.ENGLISH, e3.language)
+    }
 }
