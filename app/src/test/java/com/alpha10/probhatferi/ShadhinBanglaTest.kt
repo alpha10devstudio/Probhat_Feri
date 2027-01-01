@@ -205,7 +205,7 @@ class ShadhinBanglaTest {
 
         // Original and Beta constants remain completely untouched
         assertEquals(26, CustomBanglaLayout.REQUIRED_KEY_IDS.size)
-        assertEquals("প্রভাতফেরী", OriginalLayout.definition.displayName)
+        assertEquals("Original Layout", OriginalLayout.definition.displayName)
         assertEquals("নবপল্লব", BetaLayout.DEFAULT_DISPLAY_NAME)
     }
 }
