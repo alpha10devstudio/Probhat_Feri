@@ -284,6 +284,9 @@ class MainActivity : AppCompatActivity() {
 
         h.cardLearningCenter.setOnClickListener { LearningCenterDialog.show(this) }
         h.btnStartLearning.setOnClickListener { LearningCenterDialog.show(this) }
+        h.cardShadhinBangla.setOnClickListener {
+            startActivity(Intent(this, ShadhinBanglaEditorActivity::class.java))
+        }
 
         h.rowQuickTestKeyboard.setOnClickListener {
             h.etTestKeyboard.requestFocus()
@@ -2091,6 +2094,7 @@ class MainActivity : AppCompatActivity() {
                     when (s.banglaLayoutId) {
                         BanglaLayoutId.ORIGINAL -> t.rgBanglaLayout.check(R.id.rbLayoutOriginal)
                         BanglaLayoutId.BETA_DRAFT_6 -> t.rgBanglaLayout.check(R.id.rbLayoutBetaDraft6)
+                        BanglaLayoutId.CUSTOM -> t.rgBanglaLayout.clearCheck()
                     }
                     when (s.availableLanguageOrder) {
                         LanguageOrder.BENGALI_FIRST -> t.rgLanguageOrder.check(R.id.rbOrderBnFirst)

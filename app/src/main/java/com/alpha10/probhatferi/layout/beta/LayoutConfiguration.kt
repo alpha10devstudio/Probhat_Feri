@@ -6,7 +6,8 @@ package com.alpha10.probhatferi.layout.beta
  */
 enum class BanglaLayoutId {
     ORIGINAL,
-    BETA_DRAFT_6
+    BETA_DRAFT_6,
+    CUSTOM
 }
 
 /**

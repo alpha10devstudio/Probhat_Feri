@@ -34,6 +34,7 @@ import com.alpha10.probhatferi.databinding.KeyboardRootBinding
 import com.alpha10.probhatferi.keyboard.ProbhatKeyboardView
 import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
 import com.alpha10.probhatferi.layout.beta.LayoutManager
+import com.alpha10.probhatferi.layout.shadhin.ShadhinBanglaRepository
 import com.alpha10.probhatferi.settings.SettingsRepository
 import com.alpha10.probhatferi.typing.DictionaryRepository
 import com.alpha10.probhatferi.typing.InputConnectionHelper
@@ -63,6 +64,7 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
     private data class SuggestionFingerprint(
         val language: KeyboardLanguage,
         val banglaLayoutId: BanglaLayoutId,
+        val activeCustomLayoutId: String?,
         val beforeText: String,
         val personalizedEnabled: Boolean,
         val autoCorrectEnabled: Boolean,
@@ -181,6 +183,14 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             clipboardRepository.entriesFlow.collectLatest { entries ->
                 latestClipboardItems = entries
                 binding?.probhatKeyboardView?.setClipboardEntries(entries)
+            }
+        }
+
+        serviceScope.launch {
+            ShadhinBanglaRepository.layoutsFlow.collectLatest {
+                if (currentSettings.banglaLayoutId == BanglaLayoutId.CUSTOM) {
+                    binding?.probhatKeyboardView?.refreshCustomLayout()
+                }
             }
         }
     }
@@ -541,16 +551,29 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         scheduleRefreshSuggestions()
     }
 
-    override fun onBanglaLayoutChanged(layoutId: BanglaLayoutId) {
+    override fun onBanglaLayoutChanged(layoutId: BanglaLayoutId, customLayoutId: String?) {
         stopVoiceIfActive()
-        if (currentSettings.banglaLayoutId == layoutId) return
-        currentSettings = currentSettings.copy(banglaLayoutId = layoutId)
+        val normalizedCustomId = if (layoutId == BanglaLayoutId.CUSTOM) customLayoutId else null
+        if (currentSettings.banglaLayoutId == layoutId &&
+            currentSettings.activeCustomLayoutId == normalizedCustomId
+        ) {
+            return
+        }
+        currentSettings = currentSettings.copy(
+            banglaLayoutId = layoutId,
+            activeCustomLayoutId = normalizedCustomId
+        )
         lastAutoCorrection = null
         suppressedAutoCorrectWord = null
         lastSuggestionFingerprint = null
         scheduleRefreshSuggestions()
         serviceScope.launch {
-            settingsRepository.setBanglaLayoutId(layoutId)
+            if (layoutId == BanglaLayoutId.CUSTOM && !normalizedCustomId.isNullOrBlank()) {
+                settingsRepository.setActiveCustomLayout(normalizedCustomId)
+            } else {
+                settingsRepository.setBanglaLayoutId(layoutId)
+                settingsRepository.setActiveCustomLayout(null)
+            }
         }
     }
 
@@ -947,9 +970,11 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
         val allowPersonalized = editorProfile.allowPersonalizedLearning
         val allowAutoCorrect = editorProfile.allowAutoCorrect
         val layoutId = currentSettings.banglaLayoutId
+        val customLayoutId = currentSettings.activeCustomLayoutId
         val fingerprint = SuggestionFingerprint(
             language = lang,
             banglaLayoutId = layoutId,
+            activeCustomLayoutId = customLayoutId,
             beforeText = before,
             personalizedEnabled = personalizedEnabled,
             autoCorrectEnabled = autoCorrectEnabled,
@@ -1374,7 +1399,8 @@ class ProbhatFeriImeService : InputMethodService(), ProbhatKeyboardView.Listener
             layoutId = currentSettings.banglaLayoutId,
             keyCode = keyCode,
             shifted = shifted,
-            context = applicationContext
+            context = applicationContext,
+            customLayoutId = currentSettings.activeCustomLayoutId
         )
     }
 }

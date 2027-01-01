@@ -95,6 +95,7 @@ class SettingsRepository(private val context: Context) {
 
         val DEFAULT_LANGUAGE = stringPreferencesKey("default_language")
         val BANGLA_LAYOUT_ID = stringPreferencesKey("bangla_layout_id")
+        val ACTIVE_CUSTOM_LAYOUT_ID = stringPreferencesKey("active_custom_layout_id")
         val AVAILABLE_LANGUAGE_ORDER = stringPreferencesKey("available_language_order")
         val LANGUAGE_KEY_ENABLED = booleanPreferencesKey("language_key_enabled")
         val NUMBER_ROW_ENABLED = booleanPreferencesKey("number_row_enabled")
@@ -257,6 +258,7 @@ class SettingsRepository(private val context: Context) {
                 banglaLayoutId = prefs[Keys.BANGLA_LAYOUT_ID]?.let {
                     runCatching { BanglaLayoutId.valueOf(it) }.getOrNull()
                 } ?: BanglaLayoutId.ORIGINAL,
+                activeCustomLayoutId = prefs[Keys.ACTIVE_CUSTOM_LAYOUT_ID],
                 availableLanguageOrder = prefs[Keys.AVAILABLE_LANGUAGE_ORDER]?.let {
                     runCatching { LanguageOrder.valueOf(it) }.getOrNull()
                 } ?: LanguageOrder.BENGALI_FIRST,
@@ -766,6 +768,17 @@ class SettingsRepository(private val context: Context) {
         context.probhatSettingsDataStore.edit { it[Keys.BANGLA_LAYOUT_ID] = layoutId.name }
     }
 
+    suspend fun setActiveCustomLayout(layoutId: String?) {
+        context.probhatSettingsDataStore.edit { prefs ->
+            if (layoutId.isNullOrBlank()) {
+                prefs.remove(Keys.ACTIVE_CUSTOM_LAYOUT_ID)
+            } else {
+                prefs[Keys.BANGLA_LAYOUT_ID] = BanglaLayoutId.CUSTOM.name
+                prefs[Keys.ACTIVE_CUSTOM_LAYOUT_ID] = layoutId
+            }
+        }
+    }
+
     suspend fun setAvailableLanguageOrder(order: LanguageOrder) {
         context.probhatSettingsDataStore.edit { it[Keys.AVAILABLE_LANGUAGE_ORDER] = order.name }
     }
@@ -890,6 +903,7 @@ class SettingsRepository(private val context: Context) {
             prefs.remove(Keys.PERSONALIZED_SUGGESTIONS_ENABLED)
             prefs.remove(Keys.AUTO_CORRECT_ENABLED)
             prefs.remove(Keys.BANGLA_LAYOUT_ID)
+            prefs.remove(Keys.ACTIVE_CUSTOM_LAYOUT_ID)
             prefs.remove(Keys.AVAILABLE_LANGUAGE_ORDER)
             prefs.remove(Keys.DEVELOPER_DIAGNOSTIC_MODE)
         }

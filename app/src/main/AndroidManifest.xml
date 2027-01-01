@@ -34,6 +34,12 @@
             android:exported="true"
             android:windowSoftInputMode="adjustResize" />
 
+        <activity
+            android:name=".ui.ShadhinBanglaEditorActivity"
+            android:exported="false"
+            android:label="@string/shadhin_title"
+            android:windowSoftInputMode="stateAlwaysHidden|adjustNothing" />
+
         <service
             android:name=".ime.ProbhatFeriImeService"
             android:exported="true"

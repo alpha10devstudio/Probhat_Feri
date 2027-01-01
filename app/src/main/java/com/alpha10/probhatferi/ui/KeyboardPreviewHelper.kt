@@ -91,10 +91,17 @@ object KeyboardPreviewHelper {
         if (showSampleBar) {
             val sampleBar = TextView(context).apply {
                 text = if (settings.defaultLanguage == KeyboardLanguage.BENGALI) {
-                    if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) {
-                        "বাংলা কিবোর্ড Preview (নবপল্লব)"
-                    } else {
-                        "বাংলা কিবোর্ড Preview"
+                    when (settings.banglaLayoutId) {
+                        BanglaLayoutId.BETA_DRAFT_6 -> "বাংলা কিবোর্ড Preview (নবপল্লব)"
+                        BanglaLayoutId.CUSTOM -> {
+                            val customLayout = LayoutManager.getLayout(
+                                settings.banglaLayoutId,
+                                context,
+                                settings.activeCustomLayoutId
+                            )
+                            "বাংলা কিবোর্ড Preview (${customLayout.displayName})"
+                        }
+                        BanglaLayoutId.ORIGINAL -> "বাংলা কিবোর্ড Preview"
                     }
                 } else {
                     "English Keyboard Preview"
@@ -209,8 +216,17 @@ object KeyboardPreviewHelper {
             ViewGroup.LayoutParams.WRAP_CONTENT
         ).apply { bottomMargin = spacingPx + dp(context, 2) })
 
-        val previewRows = if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) {
-            BetaLayoutAdapter.buildPreviewRows(LayoutManager.getLayout(settings.banglaLayoutId, context))
+        val previewRows = if (
+            settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6 ||
+            settings.banglaLayoutId == BanglaLayoutId.CUSTOM
+        ) {
+            BetaLayoutAdapter.buildPreviewRows(
+                LayoutManager.getLayout(
+                    settings.banglaLayoutId,
+                    context,
+                    settings.activeCustomLayoutId
+                )
+            )
         } else {
             emptyList()
         }

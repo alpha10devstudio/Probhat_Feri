@@ -31,7 +31,10 @@ import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.graphics.Outline
+import android.view.ViewOutlineProvider
 import android.view.ViewTreeObserver
+import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.widget.FrameLayout
 import android.widget.GridLayout
@@ -70,6 +73,7 @@ import com.alpha10.probhatferi.layout.ProbhatBanglaLayout
 import com.alpha10.probhatferi.layout.SymbolLayout
 import com.alpha10.probhatferi.layout.beta.BanglaLayoutId
 import com.alpha10.probhatferi.layout.beta.LayoutManager
+import com.alpha10.probhatferi.layout.shadhin.ShadhinBanglaRepository
 import com.alpha10.probhatferi.typing.CalculatorEvaluation
 import com.alpha10.probhatferi.typing.SmartCalculatorEngine
 import java.util.concurrent.Executors
@@ -96,7 +100,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         fun onLongPressSend()
         fun onShiftSelectionCaseRequested(): Boolean
         fun onLanguageChanged(language: KeyboardLanguage)
-        fun onBanglaLayoutChanged(layoutId: BanglaLayoutId)
+        fun onBanglaLayoutChanged(layoutId: BanglaLayoutId, customLayoutId: String? = null)
         fun onThemeToggleRequested(newMode: KeyboardThemeMode)
         fun onOpenSettings()
         fun onToggleVoiceTyping()
@@ -135,6 +139,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     private var enterHoldAnimator: ValueAnimator? = null
     private var enterHoldCompleteRunnable: Runnable? = null
     private var enterHoldFillDrawable: EnterHoldFillDrawable? = null
+    private var spacebarAnimFromLabel: String? = null
+    private var spacebarAnimDir: Int = 0
+    private var spacebarAnimGen: Int = 0
+    private var activeSpacebarOutgoingTv: TextView? = null
+    private var activeSpacebarIncomingTv: TextView? = null
+    private val spacebarAnimInterpolator = DecelerateInterpolator()
     private val localPreferredVariants = HashMap<String, String>()
     private var symbolLoadGeneration: Int = 0
     private var emojiLoadGeneration: Int = 0
@@ -260,6 +270,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
 
     override fun onDetachedFromWindow() {
         cancelEnterHoldAnimation()
+        cancelSpacebarLabelAnimation()
         dismissPopups()
         feedbackController?.release()
         feedbackController = null
@@ -347,6 +358,12 @@ class ProbhatKeyboardView @JvmOverloads constructor(
     }
 
     fun getLanguage(): KeyboardLanguage = language
+
+    fun refreshCustomLayout() {
+        if (settings.banglaLayoutId == BanglaLayoutId.CUSTOM) {
+            render()
+        }
+    }
 
     fun isSymbolMode(): Boolean = displayMode == DisplayPanelMode.SYMBOL
 
@@ -1763,7 +1780,11 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         val shifted = shiftState != ShiftState.OFF
         val bengaliTextSizeSp = dim.scaleKeyFont(settings.bengaliFontSizeSp.toFloat())
         val englishTextSizeSp = dim.scaleKeyFont(settings.englishFontSizeSp.toFloat())
-        val activeBanglaLayout = LayoutManager.getLayout(settings.banglaLayoutId, context)
+        val activeBanglaLayout = LayoutManager.getLayout(
+            settings.banglaLayoutId,
+            context,
+            settings.activeCustomLayoutId
+        )
 
         if (settings.numberRowEnabled) {
             val numRow = createRowLayout(spacingPx, horizontalPaddingPx = 0)
@@ -4040,11 +4061,7 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         )
 
         val isNormalMode = !inSymbolMode
-        val spaceLabel = if (language == KeyboardLanguage.BENGALI) {
-            if (settings.banglaLayoutId == BanglaLayoutId.BETA_DRAFT_6) "নবপল্লব" else "প্রভাতফেরী"
-        } else {
-            "English"
-        }
+        val spaceLabel = currentSpacebarLabel()
         bottomRow.addView(
             buildSpaceKey(
                 label = spaceLabel,
@@ -4353,22 +4370,95 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         } else {
             0f
         }
-        val spaceRole = if (label.any { it in '\u0980'..'\u09FF' }) KeyFontRole.BENGALI else KeyFontRole.ENGLISH
+        val cornerPx = dp(dim.cornerRadiusDp).toFloat()
         val container = FrameLayout(context).apply {
             background = normalBg
             elevation = if (settings.showKeyShadow || colors.is3dKeys) dim.keyShadowElevationPx else 0f
+            clipChildren = true
+            clipToPadding = true
         }
-        val tv = TextView(context).apply {
-            text = label
-            setTextColor(colors.muted)
-            typeface = fontManager.resolveTypeface(label, spaceRole, weightForRole(spaceRole))
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, dim.spaceTextSizeSp)
-            gravity = Gravity.CENTER
-            includeFontPadding = spaceRole == KeyFontRole.BENGALI
-            maxLines = 1
-            ellipsize = TextUtils.TruncateAt.END
+        val labelViewport = FrameLayout(context).apply {
+            clipChildren = true
+            clipToPadding = true
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setRoundRect(0, 0, view.width, view.height, cornerPx)
+                }
+            }
+            clipToOutline = true
         }
-        container.addView(tv, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        container.addView(labelViewport, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+        fun buildSpaceLabelView(textValue: String): TextView {
+            val role = if (textValue.any { it in '\u0980'..'\u09FF' }) KeyFontRole.BENGALI else KeyFontRole.ENGLISH
+            return TextView(context).apply {
+                text = textValue
+                setTextColor(colors.muted)
+                typeface = fontManager.resolveTypeface(textValue, role, weightForRole(role))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, dim.spaceTextSizeSp)
+                gravity = Gravity.CENTER
+                includeFontPadding = role == KeyFontRole.BENGALI
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            }
+        }
+
+        val pendingFrom = spacebarAnimFromLabel
+        val pendingDir = spacebarAnimDir
+        if (pendingFrom != null && pendingDir != 0 && pendingFrom != label) {
+            spacebarAnimFromLabel = null
+            spacebarAnimDir = 0
+            cancelSpacebarLabelAnimation()
+            val animGen = ++spacebarAnimGen
+            val outgoingTv = buildSpaceLabelView(pendingFrom)
+            val incomingTv = buildSpaceLabelView(label).apply { alpha = 0f }
+            activeSpacebarOutgoingTv = outgoingTv
+            activeSpacebarIncomingTv = incomingTv
+            labelViewport.addView(outgoingTv, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            labelViewport.addView(incomingTv, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+
+            labelViewport.post {
+                if (animGen != spacebarAnimGen) return@post
+                val travelPx = (if (labelViewport.width > 0) labelViewport.width else dp(120)).toFloat()
+                val dirSign = if (pendingDir >= 0) 1f else -1f
+                outgoingTv.translationX = 0f
+                outgoingTv.alpha = 1f
+                incomingTv.translationX = -dirSign * travelPx
+                incomingTv.alpha = 0f
+
+                outgoingTv.animate()
+                    .translationX(dirSign * travelPx)
+                    .alpha(0f)
+                    .setDuration(SPACEBAR_CAROUSEL_DURATION_MS)
+                    .setInterpolator(spacebarAnimInterpolator)
+                    .withEndAction {
+                        if (animGen == spacebarAnimGen) {
+                            labelViewport.removeView(outgoingTv)
+                            activeSpacebarOutgoingTv = null
+                        }
+                    }
+                    .start()
+
+                incomingTv.animate()
+                    .translationX(0f)
+                    .alpha(1f)
+                    .setDuration(SPACEBAR_CAROUSEL_DURATION_MS)
+                    .setInterpolator(spacebarAnimInterpolator)
+                    .withEndAction {
+                        if (animGen == spacebarAnimGen) {
+                            activeSpacebarIncomingTv = null
+                        }
+                    }
+                    .start()
+            }
+        } else {
+            cancelSpacebarLabelAnimation()
+            spacebarAnimFromLabel = null
+            spacebarAnimDir = 0
+            val tv = buildSpaceLabelView(label)
+            activeSpacebarIncomingTv = tv
+            labelViewport.addView(tv, FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+        }
 
         var downX = 0f
         var swiped = false
@@ -4900,27 +4990,63 @@ class ProbhatKeyboardView @JvmOverloads constructor(
         listener?.onLanguageChanged(next)
     }
 
+    private fun currentSpacebarLabel(): String {
+        return if (language == KeyboardLanguage.BENGALI) {
+            when (settings.banglaLayoutId) {
+                BanglaLayoutId.BETA_DRAFT_6 -> "নবপল্লব"
+                BanglaLayoutId.CUSTOM -> {
+                    ShadhinBanglaRepository.getById(settings.activeCustomLayoutId)?.name
+                        ?: "স্বাধীন বাংলা"
+                }
+                BanglaLayoutId.ORIGINAL -> "প্রভাতফেরী"
+            }
+        } else {
+            "English"
+        }
+    }
+
+    private fun cancelSpacebarLabelAnimation() {
+        spacebarAnimGen++
+        activeSpacebarOutgoingTv?.animate()?.cancel()
+        activeSpacebarIncomingTv?.animate()?.cancel()
+        activeSpacebarOutgoingTv = null
+        activeSpacebarIncomingTv = null
+    }
+
     private fun cycleKeyboardLayout(direction: Int) {
         cancelVoiceIfActive()
+        ShadhinBanglaRepository.ensureLoaded(context)
         val englishFirst = settings.availableLanguageOrder == LanguageOrder.ENGLISH_FIRST
         val next = LayoutManager.nextKeyboardMode(
             currentLanguage = language,
             currentBanglaLayout = settings.banglaLayoutId,
             direction = direction,
-            englishFirst = englishFirst
+            englishFirst = englishFirst,
+            currentCustomLayoutId = settings.activeCustomLayoutId,
+            customLayouts = ShadhinBanglaRepository.getAll()
         )
         val langChanged = next.language != language
         val layoutChanged = next.banglaLayoutId != settings.banglaLayoutId
-        if (!langChanged && !layoutChanged) return
-        settings = settings.copy(banglaLayoutId = next.banglaLayoutId)
+        val customChanged = next.customLayoutId != settings.activeCustomLayoutId
+        if (!langChanged && !layoutChanged && !customChanged) return
+
+        val prevLabel = activeSpacebarIncomingTv?.text?.toString()?.takeIf { it.isNotEmpty() }
+            ?: currentSpacebarLabel()
+        spacebarAnimFromLabel = prevLabel
+        spacebarAnimDir = if (direction >= 0) 1 else -1
+
+        settings = settings.copy(
+            banglaLayoutId = next.banglaLayoutId,
+            activeCustomLayoutId = next.customLayoutId
+        )
         if (langChanged) {
             setLanguage(next.language)
             listener?.onLanguageChanged(next.language)
         } else {
             render()
         }
-        if (layoutChanged) {
-            listener?.onBanglaLayoutChanged(next.banglaLayoutId)
+        if (layoutChanged || customChanged) {
+            listener?.onBanglaLayoutChanged(next.banglaLayoutId, next.customLayoutId)
         }
     }
 
@@ -4952,5 +5078,9 @@ class ProbhatKeyboardView @JvmOverloads constructor(
             value.toFloat(),
             resources.displayMetrics
         ).toInt()
+    }
+
+    companion object {
+        private const val SPACEBAR_CAROUSEL_DURATION_MS = 210L
     }
 }
